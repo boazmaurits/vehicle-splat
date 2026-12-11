@@ -9,7 +9,8 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc -b",
-    "dev": "npm -w apps/studio run dev"
+    "dev": "npm -w apps/studio run dev",
+    "build:pages": "BASE_PATH=/vehicle-splat/ npm -w apps/studio run build"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

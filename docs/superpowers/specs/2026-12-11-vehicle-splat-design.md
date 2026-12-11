@@ -256,7 +256,7 @@ tram.object3d   // add to the scene; place each body on the track via setBodyTra
 - Use case: assets for the GVB web simulator.
 - Inputs: Gemini-generated multi-angle images.
 - Output: the user chooses A (splat on rig) or B (textured mesh) per vehicle.
-- GPU work on the son's Windows PC (RTX 4060 Ti 8 GB), with file and network handoff.
+- GPU work on a separate Windows PC (RTX 4060 Ti 8 GB), with file and network handoff.
 - No drawings available. Estimate from images, using the specs 30 m, 2.40 m and 310 mm.
 - Three.js in the simulator.
 - Needs bending, doors and lights. Interior only as seen through open doors.
