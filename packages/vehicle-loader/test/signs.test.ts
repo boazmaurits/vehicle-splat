@@ -87,6 +87,27 @@ describe('Vehicle signs', () => {
     expect(() => v.setDestination({ lines: ['X'] }, 'nope')).toThrow();
   });
 
+  it('signBacklight drives the destination-sign glow (default lit), before or after the first destination', () => {
+    const { v } = make();
+    const mat = (id: string) => (v.object3d.getObjectByName(id) as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    v.setDestination({ lines: ['X'] });
+    expect(mat('sign_front').emissiveIntensity).toBe(1);
+    v.setLight('signBacklight', false);
+    for (const id of ['sign_front', 'sign_side_L', 'sign_rear']) expect(mat(id).emissiveIntensity).toBeCloseTo(0.05);
+    v.setLight('signBacklight', true, 2);
+    expect(mat('sign_front').emissiveIntensity).toBe(2);
+    v.setLight('signBacklight', true);
+    expect(mat('sign_front').emissiveIntensity).toBe(1);
+    // off before the first destination is drawn stays off
+    const { v: w } = make();
+    w.setLight('signBacklight', false);
+    w.setDestination({ lines: ['X'] });
+    expect(((w.object3d.getObjectByName('sign_front') as THREE.Mesh).material as THREE.MeshStandardMaterial).emissiveIntensity).toBeCloseTo(0.05);
+    // the fleet number is not backlit
+    v.setFleetNumber('1');
+    expect(mat('fleet_0').emissiveIntensity).not.toBe(2);
+  });
+
   it('constructing without createCanvas does not touch document', () => {
     expect(() => createVehicle(buildRig(gvb15g), gvb15g)).not.toThrow();
   });

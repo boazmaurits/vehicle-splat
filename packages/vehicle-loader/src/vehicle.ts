@@ -31,6 +31,8 @@ const OUT_PHASE = 0.2;
 const LEAF_OVERLAP = 0.05;
 const PANTO_HEAD_Y = 5.6;
 const DEFAULT_LIGHT_INTENSITY = 3;
+const SIGN_BACKLIGHT_ON = 1;
+const SIGN_BACKLIGHT_OFF = 0.05; // dots stay faintly readable, but unlit
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
@@ -209,7 +211,15 @@ export class Vehicle {
     p.head.rotation.z = -(t1 + t2); // keep the contact strip horizontal
   }
 
+  /**
+   * Switches all lights with this name. 'signBacklight' has no light planes: it drives the glow of every destination
+   * sign (on: `intensity` or 1; off: 0.05, unlit dots). Destination signs start lit.
+   */
   setLight(name: LightName, on: boolean, intensity?: number): void {
+    if (name === 'signBacklight') {
+      const level = on ? (intensity ?? SIGN_BACKLIGHT_ON) : SIGN_BACKLIGHT_OFF;
+      for (const s of this.destSigns.values()) s.setBacklight(level);
+    }
     const v = on ? (intensity ?? DEFAULT_LIGHT_INTENSITY) : 0;
     for (const m of this.lights.get(name) ?? []) m.emissiveIntensity = v;
   }

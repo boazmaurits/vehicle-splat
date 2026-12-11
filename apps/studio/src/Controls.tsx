@@ -24,7 +24,7 @@ export function initialState(jointCount: number, doorIds: string[]): StudioState
     position: 40,
     doors: Object.fromEntries(doorIds.map((d) => [d, false])),
     pantograph: 0,
-    lights: Object.fromEntries(LIGHT_NAMES.map((n) => [n, false])) as Record<LightName, boolean>,
+    lights: Object.fromEntries(LIGHT_NAMES.map((n) => [n, n === 'signBacklight'])) as Record<LightName, boolean>, // signs start lit
     route: '25',
     line1: 'Amstelveen',
     line2: 'Westwijk',

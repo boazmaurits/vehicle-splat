@@ -24,15 +24,41 @@ function makeLayer(createCanvas: () => Canvas, w: number, h: number): Layer {
   return { canvas, ctx, texture };
 }
 
+/**
+ * Sign planes sit a few mm proud of the shell; polygonOffset keeps them from z-fighting at a distance. glTF does not
+ * store polygonOffset, so it is (re-)applied here for both the in-memory and the glb path.
+ */
+function prepareSignMaterial(mesh: THREE.Mesh): void {
+  const m = mesh.material as THREE.Material;
+  m.polygonOffset = true;
+  m.polygonOffsetFactor = -1;
+  m.polygonOffsetUnits = -1;
+}
+
 /** Owns the lazily-created canvas/texture of one destination sign plane. */
 export class DestinationSign {
   private layer: Layer | null = null;
+  private backlight = 1;
   constructor(
     private readonly mesh: THREE.Mesh,
     private readonly cols: number,
     private readonly rows: number,
     private readonly createCanvas: () => Canvas,
-  ) {}
+  ) {
+    prepareSignMaterial(mesh);
+  }
+
+  /** Backlight level = emissiveIntensity of the dots; low levels also dim the diffuse colour so "off" reads as unlit. */
+  setBacklight(level: number): void {
+    this.backlight = level;
+    if (this.layer) this.applyBacklight();
+  }
+
+  private applyBacklight(): void {
+    const m = this.mesh.material as THREE.MeshStandardMaterial;
+    m.emissiveIntensity = this.backlight;
+    m.color.setScalar(Math.min(1, 0.25 + this.backlight));
+  }
 
   get texture(): THREE.CanvasTexture | null {
     return this.layer?.texture ?? null;
@@ -62,11 +88,10 @@ export class DestinationSign {
     texture.needsUpdate = true;
     if (first) {
       const m = this.mesh.material as THREE.MeshStandardMaterial;
-      m.color.set(0xffffff);
       m.map = texture;
       m.emissiveMap = texture;
       m.emissive.set(0xffffff);
-      m.emissiveIntensity = 1;
+      this.applyBacklight();
       m.needsUpdate = true;
     }
   }
@@ -79,7 +104,9 @@ export class FleetSign {
     private readonly mesh: THREE.Mesh,
     private readonly size: [number, number],
     private readonly createCanvas: () => Canvas,
-  ) {}
+  ) {
+    prepareSignMaterial(mesh);
+  }
 
   get texture(): THREE.CanvasTexture | null {
     return this.layer?.texture ?? null;

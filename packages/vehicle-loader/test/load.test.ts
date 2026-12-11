@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
 import { gvb15g } from '@vs/vehicle-type';
 import { buildRig, exportGlb, vehicleJson } from '@vs/rig-builder';
 import { loadVehicle } from '../src';
@@ -37,6 +38,16 @@ describe('loadVehicle', () => {
     const v = await loadVehicle('http://x/v', { fetch });
     expect(v.bodyCount).toBe(5);
     expect(() => v.setDoor('R1', 1)).not.toThrow();
+  });
+
+  it('glb path: sign and fleet materials get their polygonOffset back', async () => {
+    const v = await loadFixture();
+    for (const name of ['sign_front', 'sign_side_R', 'sign_rear', 'fleet_0', 'fleet_1']) {
+      const m = (v.object3d.getObjectByName(name) as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      expect(m.polygonOffset, name).toBe(true);
+      expect(m.polygonOffsetFactor, name).toBeLessThan(0);
+      expect(m.polygonOffsetUnits, name).toBeLessThan(0);
+    }
   });
 
   it('glb path: an open door shows the interior through the shell aperture', async () => {
