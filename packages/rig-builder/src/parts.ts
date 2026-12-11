@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import type { DoorDef, PlaneDef, VehicleType } from '@vs/vehicle-type';
 
 const LEAF_THICKNESS = 0.04;
-const PLANE_OFFSET = 0.005;
+const LIGHT_OFFSET = 0.005;
+const SIGN_OFFSET = 0.012; // signs/fleet sit >= 7 mm in front of their backlight (avoids z-fighting)
 const WALL_INSET = 0.05;
 const WALL_THICKNESS = 0.02;
 const WALL_HEIGHT = 2.2;
@@ -30,11 +31,11 @@ function planeNormal(side: PlaneDef['side']): THREE.Vector3 {
   }
 }
 
-/** Plane mesh at the PlaneDef position, pushed 5 mm outward along its side normal, facing outward. */
-function planeMesh(def: PlaneDef, material: THREE.Material): THREE.Mesh {
+/** Plane mesh at the PlaneDef position, pushed `offset` outward along its side normal, facing outward. */
+function planeMesh(def: PlaneDef, material: THREE.Material, offset: number): THREE.Mesh {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(def.size[0], def.size[1]), material);
   const n = planeNormal(def.side);
-  mesh.position.set(...def.position).addScaledVector(n, PLANE_OFFSET);
+  mesh.position.set(...def.position).addScaledVector(n, offset);
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
   return mesh;
 }
@@ -181,7 +182,7 @@ export function addParts(type: VehicleType, i: number, body: THREE.Group, counte
   for (const l of section.lights) {
     const color = new THREE.Color(l.color);
     const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0 });
-    const mesh = planeMesh(l, mat);
+    const mesh = planeMesh(l, mat, LIGHT_OFFSET);
     const k = counters.light.get(l.name) ?? 0;
     counters.light.set(l.name, k + 1);
     mesh.name = `light_${l.name}_${k}`;
@@ -189,16 +190,16 @@ export function addParts(type: VehicleType, i: number, body: THREE.Group, counte
     body.add(mesh);
   }
 
-  const blackSign = () => new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.6 });
+  const blackSign = () => new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   for (const s of section.signs) {
-    const mesh = planeMesh(s, blackSign());
+    const mesh = planeMesh(s, blackSign(), SIGN_OFFSET);
     mesh.name = `sign_${s.id}`;
     mesh.userData.sign = { id: s.id, kind: 'destination' };
     body.add(mesh);
   }
   for (const f of section.fleetNumbers) {
     const k = counters.fleet++;
-    const mesh = planeMesh(f, blackSign());
+    const mesh = planeMesh(f, blackSign(), SIGN_OFFSET);
     mesh.name = `fleet_${k}`;
     mesh.userData.sign = { id: `fleet_${k}`, kind: 'fleet' };
     body.add(mesh);

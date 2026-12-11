@@ -75,7 +75,7 @@ describe('buildRig', () => {
     expect(sign.userData.sign).toEqual({ id: 'front', kind: 'destination' });
     expect(rig.getObjectByName('fleet_1')!.userData.sign).toEqual({ id: 'fleet_1', kind: 'fleet' });
     const sl = rig.getObjectByName('sign_side_L')!;
-    expect(sl.position.z).toBeCloseTo(-1.2 - 0.005, 6);
+    expect(sl.position.z).toBeCloseTo(-1.2 - 0.012, 6);
   });
 
   it('interior has yellow poles', () => {
@@ -85,6 +85,16 @@ describe('buildRig', () => {
       if (o instanceof THREE.Mesh && (o.material as THREE.MeshStandardMaterial).color.getHexString() === 'f2c200') poles++;
     });
     expect(poles).toBeGreaterThan(0);
+  });
+});
+
+describe('sign planes vs backlights', () => {
+  it('sign planes sit at least 5 mm in front of their backlight', () => {
+    const rig = buildRig(gvb15g);
+    const back = rig.getObjectByName('light_signBacklight_0')!;
+    const sign = rig.getObjectByName('sign_front')!;
+    expect(sign.position.x - back.position.x).toBeGreaterThanOrEqual(0.005); // front normal is +x
+    expect(sign.position.x - back.position.x).toBeCloseTo(0.007, 6);
   });
 });
 
