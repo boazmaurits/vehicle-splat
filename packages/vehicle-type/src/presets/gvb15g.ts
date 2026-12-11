@@ -55,8 +55,8 @@ const pair = (name: LightDef['name'], color: string, x: number, y: number, side:
   [-0.8, 0.8].map((z) => ({ name, color, position: [x, y, z] as Vec3, size, side }));
 
 const frontSign: SignDef = { id: 'front', cols: 112, rows: 16, position: [3.4, 2.75, 0], size: [1.8, 0.26], side: 'front' };
-const sideL: SignDef = { id: 'side_L', cols: 84, rows: 16, position: [0, 2.9, -HALF_W], size: [1.8, 0.34], side: 'L' };
-const sideR: SignDef = { id: 'side_R', cols: 84, rows: 16, position: [0, 2.9, HALF_W], size: [1.8, 0.34], side: 'R' };
+const sideL: SignDef = { id: 'side_L', cols: 84, rows: 16, position: [0, 2.7, -HALF_W], size: [1.8, 0.34], side: 'L' };
+const sideR: SignDef = { id: 'side_R', cols: 84, rows: 16, position: [0, 2.7, HALF_W], size: [1.8, 0.34], side: 'R' };
 const rearSign: SignDef = { id: 'rear', cols: 84, rows: 16, position: [-1.9, 2.75, 0], size: [1.4, 0.26], side: 'rear' };
 
 const s0Doors = doorsFor([-0.2], 1);
