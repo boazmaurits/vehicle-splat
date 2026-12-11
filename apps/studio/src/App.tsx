@@ -10,6 +10,7 @@ import { buildExportZip } from './exportZip';
 const type = gvb15g;
 const GAUGE = 1.435;
 const RAIL_HALF = GAUGE / 2;
+const railMaterial = new THREE.LineBasicMaterial({ color: 0xb8bec9 });
 
 /** Circle of radius R curving towards +z; heading -s/R (rotating +X by yaw about +Y). */
 function circleTrack(R: number): SampleTrack {
@@ -78,7 +79,7 @@ export function App() {
     const vehicle = createVehicle(buildRig(type), type);
     sc.add(vehicle.object3d);
 
-    const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 1000);
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 1000);
     camera.position.set(22, 9, 34);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(0, 1.5, 0);
@@ -129,10 +130,10 @@ export function App() {
     vehicle.setDestination({ route: state.route, lines: [state.line1, state.line2] });
     vehicle.setFleetNumber(state.fleet);
 
+    for (const c of rails.children) (c as THREE.Line).geometry.dispose();
     rails.clear();
     const [s0, s1] = state.mode === 'curve' ? [-20, state.position + 40] : [-40, 40];
-    const mat = new THREE.LineBasicMaterial({ color: 0xb8bec9 });
-    for (const pts of railPoints(track, s0, s1)) rails.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
+    for (const pts of railPoints(track, s0, s1)) rails.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), railMaterial));
 
     if (lastMode.current !== state.mode) {
       lastMode.current = state.mode;

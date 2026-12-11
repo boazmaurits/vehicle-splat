@@ -32,11 +32,24 @@ describe('rasterizeDestination', () => {
     expect(left).toBeGreaterThan(0);
   });
 
+  it('overflow truncates whole glyphs: nothing lit past the last glyph that fits', () => {
+    // 'W' is 5 wide with its first column lit; condensed (spacing 0) 4 fit in 22 columns, the 5th would start at 20.
+    const cols = 22, rows = 7;
+    const d = rasterizeDestination({ lines: ['WWWWWWWWWW'] }, cols, rows);
+    let lastLit = -1;
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) if (d[y * cols + x]) lastLit = Math.max(lastLit, x);
+    expect(lastLit).toBe(19); // a clipped 5th glyph would light column 20
+    expect(d).toEqual(rasterizeDestination({ lines: ['WWWW'] }, cols, rows));
+  });
+
   it('handles overflow, accents and empty', () => {
     const cols = 84, rows = 16;
     const d = rasterizeDestination({ route: '25', lines: ['Café Ünterbaan Extremely Long Destination Name'] }, cols, rows);
     expect(d.length).toBe(cols * rows);
     expect(lit(d)).toBeGreaterThan(0);
+    // truncation happened: the same line on a sign wide enough for all of it lights more dots
+    const wide = rasterizeDestination({ route: '25', lines: ['Café Ünterbaan Extremely Long Destination Name'] }, 400, rows);
+    expect(lit(d)).toBeLessThan(lit(wide));
     expect(lit(rasterizeDestination({ lines: [] }, cols, rows))).toBe(0);
     // accents fold to ASCII
     expect(rasterizeDestination({ lines: ['é'] }, cols, rows)).toEqual(rasterizeDestination({ lines: ['e'] }, cols, rows));
