@@ -70,12 +70,12 @@ describe('buildRig', () => {
     const mat = l.material as THREE.MeshStandardMaterial;
     expect(mat.emissiveIntensity).toBe(0);
     expect((rig.getObjectByName('light_headlights_1') as THREE.Mesh).material).not.toBe(mat);
-    expect(l.position.x).toBeCloseTo(3.65 + 0.005, 6);
+    expect(l.position.x).toBeCloseTo(gvb15g.sections[0].length / 2 + 0.005, 6); // projected onto the front cap
     const sign = rig.getObjectByName('sign_front') as THREE.Mesh;
     expect(sign.userData.sign).toEqual({ id: 'front', kind: 'destination' });
     expect(rig.getObjectByName('fleet_1')!.userData.sign).toEqual({ id: 'fleet_1', kind: 'fleet' });
     const sl = rig.getObjectByName('sign_side_L')!;
-    expect(sl.position.z).toBeCloseTo(-1.2 - 0.012, 6);
+    expect(sl.position.z).toBeCloseTo(-1.2 - 0.008, 6);
   });
 
   it('interior has yellow poles', () => {
@@ -88,13 +88,14 @@ describe('buildRig', () => {
   });
 });
 
-describe('sign planes vs backlights', () => {
-  it('sign planes sit at least 5 mm in front of their backlight', () => {
-    const rig = buildRig(gvb15g);
-    const back = rig.getObjectByName('light_signBacklight_0')!;
-    const sign = rig.getObjectByName('sign_front')!;
-    expect(sign.position.x - back.position.x).toBeGreaterThanOrEqual(0.005); // front normal is +x
-    expect(sign.position.x - back.position.x).toBeCloseTo(0.007, 6);
+describe('sign backlights', () => {
+  it('no signBacklight planes are emitted (the loader lights the sign material itself)', () => {
+    const t = structuredClone(gvb15g);
+    const s = t.sections[0].signs[0];
+    t.sections[0].lights.push({ name: 'signBacklight', color: '#ffb000', position: s.position, size: s.size, side: s.side });
+    let n = 0;
+    buildRig(t).traverse((o) => { if (o.userData.light === 'signBacklight') n++; });
+    expect(n).toBe(0);
   });
 });
 
@@ -125,5 +126,70 @@ describe('bellows', () => {
 describe('vehicleJson', () => {
   it('wraps the type', () => {
     expect(vehicleJson(gvb15g, 'rig')).toEqual({ schemaVersion: 1, typeId: 'gvb-15g', specs: gvb15g.specs, mode: 'rig', type: gvb15g });
+  });
+});
+
+/** Gap (m) between each plane point and the shell surface behind it along the plane normal; NaN when the ray misses. */
+export function planeGaps(rig: THREE.Object3D): { name: string; gaps: number[] }[] {
+  const out: { name: string; gaps: number[] }[] = [];
+  rig.children.forEach((body) => {
+    const m = /^body_(\d+)$/.exec(body.name);
+    if (!m) return;
+    const shell = body.getObjectByName(`shell_${m[1]}`) as THREE.Mesh;
+    const probe = new THREE.Mesh(shell.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    probe.updateMatrixWorld(true);
+    const ray = new THREE.Raycaster();
+    for (const o of body.children) {
+      if (!(o.userData.light || o.userData.sign) || !(o as THREE.Mesh).isMesh) continue;
+      const g = (o as THREE.Mesh).geometry as THREE.PlaneGeometry;
+      const { width: w, height: h } = g.parameters;
+      const n = new THREE.Vector3(0, 0, 1).applyQuaternion(o.quaternion);
+      const u = new THREE.Vector3(1, 0, 0).applyQuaternion(o.quaternion);
+      const v = new THREE.Vector3(0, 1, 0).applyQuaternion(o.quaternion);
+      const gaps: number[] = [];
+      for (const [a, b] of [[0, 0], [-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        const p = o.position.clone().addScaledVector(u, (a * w) / 2).addScaledVector(v, (b * h) / 2);
+        ray.set(p.clone().addScaledVector(n, 1), n.clone().negate());
+        const hit = ray.intersectObject(probe)[0];
+        gaps.push(hit ? hit.distance - 1 : NaN);
+      }
+      out.push({ name: o.name, gaps });
+    }
+  });
+  return out;
+}
+
+describe('light, sign and fleet planes', () => {
+  it('lie on the shell: every corner and the centre within 0..3 cm outside', () => {
+    const rig = buildRig(gvb15g);
+    const all = planeGaps(rig);
+    expect(all.length).toBeGreaterThan(20);
+    const bad = all.filter(({ gaps }) => gaps.some((g) => !(g >= -1e-4 && g <= 0.03)));
+    expect(bad.map(({ name, gaps }) => `${name}: ${gaps.map((g) => g.toFixed(3)).join(' ')}`)).toEqual([]);
+  });
+
+  it('do not overlap each other on the same face', () => {
+    const rig = buildRig(gvb15g);
+    rig.updateMatrixWorld(true);
+    // All planes are axis-aligned: compare those whose thin axis matches and that lie within 2 cm of each other.
+    const rects: { name: string; box: THREE.Box3; thin: 'x' | 'z' }[] = [];
+    rig.traverse((o) => {
+      if (!(o.userData.light || o.userData.sign) || !(o as THREE.Mesh).isMesh) return;
+      const box = new THREE.Box3().setFromObject(o);
+      rects.push({ name: o.name, box, thin: box.max.x - box.min.x < 1e-6 ? 'x' : 'z' });
+    });
+    const overlaps: string[] = [];
+    for (let a = 0; a < rects.length; a++) {
+      for (let b = a + 1; b < rects.length; b++) {
+        const A = rects[a], B = rects[b];
+        if (A.thin !== B.thin) continue;
+        const along = A.thin === 'x' ? 'z' : 'x';
+        const near = Math.abs(A.box.min[A.thin] - B.box.min[A.thin]) < 0.02;
+        const ia = Math.min(A.box.max[along], B.box.max[along]) - Math.max(A.box.min[along], B.box.min[along]);
+        const iy = Math.min(A.box.max.y, B.box.max.y) - Math.max(A.box.min.y, B.box.min.y);
+        if (near && ia > 1e-6 && iy > 1e-6) overlaps.push(`${A.name} / ${B.name}`);
+      }
+    }
+    expect(overlaps).toEqual([]);
   });
 });

@@ -7,6 +7,9 @@
  *
  * Frame: +X forward, +Y up, +Z right, metres. Plane positions are section-local
  * (origin at the section's longitudinal centre, centreline, top of rail y = 0).
+ * Along a plane's side normal its position is only a hint: the rig builder projects
+ * every light/sign/fleet plane onto the shell surface. There are no signBacklight
+ * lights: the backlight is the destination sign's own glow (driven by the loader).
  */
 import type { DoorDef, LightDef, SectionDef, SignDef, PlaneDef, VehicleType, Vec2, Vec3 } from '../schema';
 
@@ -43,14 +46,6 @@ const doorLights = (doors: DoorDef[]): LightDef[] =>
     side: d.side,
   }));
 
-const backlight = (s: SignDef): LightDef => ({
-  name: 'signBacklight',
-  color: '#ffb000',
-  position: s.position,
-  size: s.size,
-  side: s.side,
-});
-
 const pair = (name: LightDef['name'], color: string, x: number, y: number, side: 'front' | 'rear', size: [number, number]): LightDef[] =>
   [-0.8, 0.8].map((z) => ({ name, color, position: [x, y, z] as Vec3, size, side }));
 
@@ -72,10 +67,9 @@ const cab: SectionDef = {
   doors: s0Doors,
   lights: [
     ...pair('headlights', '#fffbe8', 3.65, 0.8, 'front', [0.22, 0.14]),
-    { name: 'indicatorL', color: '#ffa000', position: [3.62, 0.8, -1.0], size: [0.12, 0.1], side: 'front' },
-    { name: 'indicatorR', color: '#ffa000', position: [3.62, 0.8, 1.0], size: [0.12, 0.1], side: 'front' },
+    { name: 'indicatorL', color: '#ffa000', position: [3.62, 1.0, -0.8], size: [0.12, 0.1], side: 'front' },
+    { name: 'indicatorR', color: '#ffa000', position: [3.62, 1.0, 0.8], size: [0.12, 0.1], side: 'front' },
     ...doorLights(s0Doors),
-    backlight(frontSign),
   ],
   signs: [frontSign],
   fleetNumbers: [fleet([3.6, 1.3, 0], 'front')],
@@ -84,7 +78,7 @@ const cab: SectionDef = {
     stations: [
       { t: 0, widthScale: 1, heightScale: 1 },
       { t: 0.5, widthScale: 0.97, heightScale: 0.98 },
-      { t: 1, widthScale: 0.8, heightScale: 0.8 },
+      { t: 1, widthScale: 0.8, heightScale: 0.95 },
     ],
   },
 };
@@ -102,7 +96,7 @@ const middle2: SectionDef = {
   length: 3.4,
   runningGear: [{ kind: 'bogie', x: 0 }],
   doors: [],
-  lights: [backlight(sideL), backlight(sideR)],
+  lights: [],
   signs: [sideL, sideR],
   fleetNumbers: [],
   pantograph: { x: 0 },
@@ -125,7 +119,6 @@ const rear: SectionDef = {
     ...pair('tail', '#ff1a1a', -1.95, 0.9, 'rear', [0.16, 0.12]),
     ...pair('brake', '#ff0000', -1.95, 1.1, 'rear', [0.16, 0.12]),
     ...doorLights(s4Doors),
-    backlight(rearSign),
   ],
   signs: [rearSign],
   fleetNumbers: [fleet([-1.95, 1.3, 0], 'rear')],
