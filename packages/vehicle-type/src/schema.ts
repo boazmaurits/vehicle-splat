@@ -11,15 +11,23 @@ const pos = z.number().finite().positive();
 const Vec2S = z.tuple([num, num]);
 const Vec3S = z.tuple([num, num, num]);
 const SideS = z.enum(['L', 'R']);
+/**
+ * Ids that end up in node names (door_{id}, sign_{id}). glTF loaders sanitise other characters (spaces, '.', ':',
+ * '/', brackets), which would break name lookups after a glb roundtrip, and splat files key on these names.
+ */
+const IdS = z
+  .string()
+  .min(1)
+  .regex(/^[A-Za-z0-9_-]+$/, { message: 'id may only contain letters A-Z a-z, digits 0-9, "_" and "-" (it is used in node names)' });
 
 const SpecsS = z.object({ length: pos, width: pos, floorHeight: z.number().finite().nonnegative(), height: pos });
 const NoseStationS = z.object({ t: z.number().min(0).max(1), widthScale: z.number().min(0), heightScale: z.number().min(0) });
 const NoseS = z.object({ length: pos, stations: z.array(NoseStationS).min(2) });
 const RunningGearS = z.object({ kind: z.literal('bogie'), x: num });
-const DoorS = z.object({ id: z.string().min(1), side: SideS, x: num, width: pos, height: pos, leaves: z.union([z.literal(1), z.literal(2)]) });
+const DoorS = z.object({ id: IdS, side: SideS, x: num, width: pos, height: pos, leaves: z.union([z.literal(1), z.literal(2)]) });
 const PlaneS = z.object({ position: Vec3S, size: Vec2S, side: z.enum(['L', 'R', 'front', 'rear']) });
 const LightS = PlaneS.extend({ name: z.enum(LIGHT_NAMES), color: z.string() });
-const SignS = PlaneS.extend({ id: z.string().min(1), cols: z.number().int().positive(), rows: z.number().int().positive() });
+const SignS = PlaneS.extend({ id: IdS, cols: z.number().int().positive(), rows: z.number().int().positive() });
 const SectionS = z.object({
   length: pos,
   runningGear: z.array(RunningGearS),
@@ -87,7 +95,12 @@ export const VehicleTypeSchema = z
     const last = t.sections.length - 1;
     const doorIds = new Set<string>();
     const signIds = new Set<string>();
+    let pantographs = 0;
     t.sections.forEach((s, i) => {
+      if (s.pantograph && ++pantographs > 1) issue(['sections', i, 'pantograph'], 'at most one pantograph per vehicle');
+      if (s.nose && s.nose.length > s.length + 1e-9) {
+        issue(['sections', i, 'nose'], `nose length ${s.nose.length} exceeds the section length ${s.length}`);
+      }
       s.runningGear.forEach((g, k) => {
         if (Math.abs(g.x) > s.length / 2 + 1e-9) {
           issue(['sections', i, 'runningGear', k], `running gear at x=${g.x} is outside the section`);

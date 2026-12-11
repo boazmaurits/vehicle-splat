@@ -97,6 +97,42 @@ describe('validateType', () => {
   });
 });
 
+describe('validateType: ids and per-vehicle limits', () => {
+  const issues = (t: unknown) => { const r = validateType(t); return r.ok ? [] : r.issues; };
+
+  it('rejects door ids that are not safe node-name characters', () => {
+    const t = fixture();
+    t.sections[0].doors[0].id = 'Door 1.A';
+    const found = issues(t).find((i) => i.path === 'sections.0.doors.0.id');
+    expect(found?.message).toMatch(/A-Z.*a-z.*0-9/);
+  });
+
+  it('rejects sign ids that are not safe node-name characters', () => {
+    const t = fixture();
+    t.sections[0].signs.push({ id: 'front/1', cols: 8, rows: 2, position: [5, 3, 0], size: [1, 0.2], side: 'front' });
+    expect(issues(t).map((i) => i.path)).toContain('sections.0.signs.0.id');
+  });
+
+  it('accepts ids with letters, digits, - and _', () => {
+    const t = fixture();
+    t.sections[0].doors[0].id = 'L1-a_2';
+    expect(validateType(t).ok).toBe(true);
+  });
+
+  it('rejects a second pantograph', () => {
+    const t = fixture();
+    t.sections[0].pantograph = { x: 0 };
+    t.sections[1].pantograph = { x: 1 };
+    expect(issues(t).map((i) => i.path)).toEqual(['sections.1.pantograph']);
+  });
+
+  it('rejects a nose longer than its section', () => {
+    const t = fixture();
+    t.sections[0].nose = { length: 10.5, stations: [{ t: 0, widthScale: 1, heightScale: 1 }, { t: 1, widthScale: 0.5, heightScale: 0.5 }] };
+    expect(issues(t).map((i) => i.path)).toContain('sections.0.nose');
+  });
+});
+
 describe('sectionOffsets', () => {
   it('places front extreme at +L/2', () => {
     const t = fixture();

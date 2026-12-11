@@ -17,7 +17,14 @@ export async function loadVehicle(baseUrl: string, opts: LoadOptions = {}): Prom
     if (!res.ok) throw new Error(`failed to fetch ${url}: HTTP ${res.status}`);
     return res;
   };
-  const json = (await (await get(`${base}/vehicle.json`)).json()) as { type?: unknown };
+  const jsonUrl = `${base}/vehicle.json`;
+  const text = await (await get(jsonUrl)).text();
+  let json: { type?: unknown };
+  try {
+    json = JSON.parse(text) as { type?: unknown };
+  } catch (e) {
+    throw new Error(`${jsonUrl} is not valid JSON: ${(e as Error).message}`);
+  }
   const v = validateType(json?.type);
   if (!v.ok) {
     throw new Error(`invalid vehicle.json: ${v.issues.map((i) => `${i.path}: ${i.message}`).join('; ')}`);
@@ -26,5 +33,10 @@ export async function loadVehicle(baseUrl: string, opts: LoadOptions = {}): Prom
   const gltf = await new GLTFLoader().parseAsync(glb, '');
   const root = gltf.scene.getObjectByName('vehicle') as THREE.Object3D | undefined;
   if (!root) throw new Error(`${base}/vehicle.glb has no 'vehicle' root node`);
+  const { typeId, schemaVersion } = root.userData as { typeId?: unknown; schemaVersion?: unknown };
+  if (schemaVersion !== 1) throw new Error(`${base}/vehicle.glb has schemaVersion ${String(schemaVersion)}, expected 1`);
+  if (typeId !== v.type.id) {
+    throw new Error(`${base}/vehicle.glb was built for typeId '${String(typeId)}' but vehicle.json describes '${v.type.id}'`);
+  }
   return createVehicle(root, v.type, { createCanvas: opts.createCanvas });
 }
