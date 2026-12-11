@@ -61,7 +61,7 @@ describe('buildRig', () => {
     expect(b.max.x - b.min.x).toBeCloseTo(2.0, 4);
     expect(b.max.z - b.min.z).toBeCloseTo(2.2, 4);
     const panto = rig.getObjectByName('pantograph')!;
-    expect(panto.position.y).toBeCloseTo(3.45, 6);
+    expect(panto.position.y).toBeCloseTo(3.45 + 0.025, 6); // arms (5 cm thick) rest on the roof
     expect(panto.getObjectByName('panto_lower')!.getObjectByName('panto_upper')!.getObjectByName('panto_head')).toBeDefined();
     const head = rig.getObjectByName('panto_head')!;
     expect(new THREE.Box3().setFromObject(head).getSize(new THREE.Vector3()).z).toBeCloseTo(1.6, 3);
@@ -76,6 +76,30 @@ describe('buildRig', () => {
     expect(rig.getObjectByName('fleet_1')!.userData.sign).toEqual({ id: 'fleet_1', kind: 'fleet' });
     const sl = rig.getObjectByName('sign_side_L')!;
     expect(sl.position.z).toBeCloseTo(-1.2 - 0.008, 6);
+  });
+
+  it('folded pantograph stays within its section and on the roof', () => {
+    const body = rig.getObjectByName('body_2')!;
+    body.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(rig.getObjectByName('pantograph')!);
+    box.applyMatrix4(body.matrixWorld.clone().invert());
+    const half = gvb15g.sections[2].length / 2;
+    expect(box.min.x).toBeGreaterThanOrEqual(-half);
+    expect(box.max.x).toBeLessThanOrEqual(half);
+    expect(box.min.y).toBeGreaterThanOrEqual(gvb15g.specs.height - 1e-3);
+    expect(Math.abs(box.min.x + box.max.x) / 2).toBeLessThan(0.1); // centred on the authored x (0)
+  });
+
+  it('bogies: origin at the pivot (y = 0), box from 5 cm above rail to under the body', () => {
+    const minY = Math.min(...gvb15g.crossSection.map((p) => p[1]));
+    rig.traverse((o) => {
+      if (!/^bogie_\d+_\d+$/.test(o.name)) return;
+      expect(o.position.y).toBe(0);
+      const g = (o as THREE.Mesh).geometry;
+      g.computeBoundingBox();
+      expect(g.boundingBox!.min.y, o.name).toBeCloseTo(0.05, 6);
+      expect(g.boundingBox!.max.y, o.name).toBeLessThanOrEqual(minY + 1e-9);
+    });
   });
 
   it('interior has yellow poles', () => {

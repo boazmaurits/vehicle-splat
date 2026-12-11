@@ -148,32 +148,39 @@ function buildInterior(type: VehicleType, i: number): THREE.Group {
   return group;
 }
 
+const ARM_THICKNESS = 0.05;
+const BOGIE_CLEARANCE = 0.05; // bogie box bottom above top of rail
+
 function buildPantograph(type: VehicleType, x: number): THREE.Group {
   const arm = (len: number, name: string) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.05, 0.05), new THREE.MeshStandardMaterial({ color: 0x555555 }));
+    const m = new THREE.Mesh(new THREE.BoxGeometry(len, ARM_THICKNESS, ARM_THICKNESS), new THREE.MeshStandardMaterial({ color: 0x555555 }));
     m.name = name;
     m.position.x = len / 2;
     return m;
   };
   const LOWER = 1.2, UPPER = 1.2;
+  const REST = [0.05, -0.1, 0.05]; // lower, upper (relative), head (relative) rotation about z
+  const restHeadX = LOWER * Math.cos(REST[0]) + UPPER * Math.cos(REST[0] + REST[1]);
   const group = new THREE.Group();
   group.name = 'pantograph';
-  group.position.set(x, type.specs.height, 0);
+  // The folded assembly is centred on the authored x (base at x - restHeadX/2) and lifted by half the arm thickness
+  // so the arms rest on the roof instead of inside it.
+  group.position.set(x - restHeadX / 2, type.specs.height + ARM_THICKNESS / 2, 0);
 
   // Kinematic chain: rotating lower moves upper and head. Folded at rest (arms nearly flat, pointing +x).
   const lower = new THREE.Group();
   lower.name = 'panto_lower';
-  lower.rotation.z = 0.05;
+  lower.rotation.z = REST[0];
   lower.add(arm(LOWER, 'panto_lower_arm'));
   const upper = new THREE.Group();
   upper.name = 'panto_upper';
   upper.position.x = LOWER;
-  upper.rotation.z = -0.1;
+  upper.rotation.z = REST[1];
   upper.add(arm(UPPER, 'panto_upper_arm'));
   const head = new THREE.Group();
   head.name = 'panto_head';
   head.position.x = UPPER;
-  head.rotation.z = 0.05;
+  head.rotation.z = REST[2];
   const bar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.04, 1.6), new THREE.MeshStandardMaterial({ color: 0x777777 }));
   bar.name = 'panto_head_bar';
   head.add(bar);
@@ -195,8 +202,12 @@ export function addParts(type: VehicleType, i: number, body: THREE.Group, counte
   body.add(buildInterior(type, i));
   for (const d of section.doors) body.add(buildDoor(type, d));
 
+  // Bogie box from 5 cm above the rail up to the underside of the shell; the mesh origin stays at the pivot (y = 0).
+  const underside = Math.min(...type.crossSection.map((p) => p[1]));
+  const bogieH = Math.max(0.1, underside - BOGIE_CLEARANCE);
   section.runningGear.forEach((g, k) => {
-    const bogie = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.6, 2.2), new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.8 }));
+    const geo = new THREE.BoxGeometry(2.0, bogieH, 2.2).translate(0, BOGIE_CLEARANCE + bogieH / 2, 0);
+    const bogie = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.8 }));
     bogie.name = `bogie_${i}_${k}`;
     bogie.position.set(g.x, 0, 0);
     body.add(bogie);
