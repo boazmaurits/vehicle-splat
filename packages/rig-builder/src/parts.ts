@@ -1,0 +1,206 @@
+import * as THREE from 'three';
+import type { DoorDef, PlaneDef, VehicleType } from '@vs/vehicle-type';
+
+const LEAF_THICKNESS = 0.04;
+const PLANE_OFFSET = 0.005;
+const WALL_INSET = 0.05;
+const WALL_THICKNESS = 0.02;
+const WALL_HEIGHT = 2.2;
+const SEAT_PITCH = 1.6;
+const SEAT_DEPTH = 0.45;
+const SEAT_HEIGHT = 0.45;
+const POLE_RADIUS = 0.025;
+const POLE_INSET = 0.3;
+const POLE_COLOR = '#f2c200';
+
+/** Mutable counters so light_{name}_{k} and fleet_{k} are unique across the whole rig. */
+export interface PartCounters {
+  light: Map<string, number>;
+  fleet: number;
+}
+
+const sideSign = (side: 'L' | 'R') => (side === 'R' ? 1 : -1);
+
+function planeNormal(side: PlaneDef['side']): THREE.Vector3 {
+  switch (side) {
+    case 'R': return new THREE.Vector3(0, 0, 1);
+    case 'L': return new THREE.Vector3(0, 0, -1);
+    case 'front': return new THREE.Vector3(1, 0, 0);
+    case 'rear': return new THREE.Vector3(-1, 0, 0);
+  }
+}
+
+/** Plane mesh at the PlaneDef position, pushed 5 mm outward along its side normal, facing outward. */
+function planeMesh(def: PlaneDef, material: THREE.Material): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(def.size[0], def.size[1]), material);
+  const n = planeNormal(def.side);
+  mesh.position.set(...def.position).addScaledVector(n, PLANE_OFFSET);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+  return mesh;
+}
+
+function buildDoor(type: VehicleType, d: DoorDef): THREE.Group {
+  const { floorHeight, width } = type.specs;
+  const s = sideSign(d.side);
+  const group = new THREE.Group();
+  group.name = `door_${d.id}`;
+  group.position.set(d.x, 0, s * (width / 2));
+  group.userData.door = { id: d.id, side: d.side, leaves: d.leaves, width: d.width };
+
+  const leafW = d.width / d.leaves;
+  for (let k = 0; k < d.leaves; k++) {
+    const leaf = new THREE.Mesh(
+      new THREE.BoxGeometry(leafW, d.height, LEAF_THICKNESS),
+      new THREE.MeshStandardMaterial({ color: 0x3a4a5a, roughness: 0.5, metalness: 0.2 }),
+    );
+    leaf.name = `door_${d.id}_leaf_${k}`;
+    // leaf 0 is the more forward (+x) leaf; outer face flush with the shell wall
+    const xc = d.leaves === 1 ? 0 : (k === 0 ? 1 : -1) * leafW / 2;
+    leaf.position.set(xc, floorHeight + d.height / 2, -s * (LEAF_THICKNESS / 2));
+    leaf.userData.door = { ...group.userData.door };
+    group.add(leaf);
+  }
+  return group;
+}
+
+function buildInterior(type: VehicleType, i: number): THREE.Group {
+  const section = type.sections[i];
+  const { floorHeight, width } = type.specs;
+  const group = new THREE.Group();
+  group.name = `interior_${i}`;
+
+  // Keep walls out of a tapered nose so they never poke through the shell.
+  const half = section.length / 2 - WALL_INSET;
+  const noseLen = section.nose ? section.nose.length : 0;
+  const atFront = i === 0;
+  let x0 = -half, x1 = half;
+  if (section.nose) { if (atFront) x1 -= noseLen; else x0 += noseLen; }
+  const wallLen = Math.max(0, x1 - x0);
+  const zWall = width / 2 - WALL_INSET - WALL_THICKNESS / 2;
+
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xd8d8d0, roughness: 0.9 });
+  const seatMat = new THREE.MeshStandardMaterial({ color: 0x2f4f7f, roughness: 0.8 });
+  const poleMat = new THREE.MeshStandardMaterial({ color: POLE_COLOR, roughness: 0.4, metalness: 0.3 });
+
+  for (const side of ['L', 'R'] as const) {
+    const s = sideSign(side);
+    if (wallLen > 0) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(wallLen, WALL_HEIGHT - floorHeight, WALL_THICKNESS), wallMat);
+      wall.name = `interior_${i}_wall_${side}`;
+      wall.position.set((x0 + x1) / 2, floorHeight + (WALL_HEIGHT - floorHeight) / 2, s * zWall);
+      group.add(wall);
+    }
+
+    // Seat blocks: one per 1.6 m of wall between this side's doors.
+    const doors = section.doors.filter((d) => d.side === side).sort((a, b) => a.x - b.x);
+    const gaps: [number, number][] = [];
+    let cursor = x0;
+    for (const d of doors) {
+      gaps.push([cursor, d.x - d.width / 2]);
+      cursor = d.x + d.width / 2;
+    }
+    gaps.push([cursor, x1]);
+    let n = 0;
+    for (const [a, b] of gaps) {
+      const count = Math.floor((b - a) / SEAT_PITCH + 1e-9);
+      const start = a + ((b - a) - count * SEAT_PITCH) / 2;
+      for (let k = 0; k < count; k++) {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(SEAT_PITCH - 0.2, SEAT_HEIGHT, SEAT_DEPTH), seatMat);
+        seat.name = `interior_${i}_seat_${side}${n++}`;
+        seat.position.set(start + (k + 0.5) * SEAT_PITCH, floorHeight + SEAT_HEIGHT / 2, s * (zWall - WALL_THICKNESS / 2 - SEAT_DEPTH / 2));
+        group.add(seat);
+      }
+    }
+
+    // Poles at the door edges.
+    let p = 0;
+    for (const d of doors) {
+      for (const e of [-1, 1]) {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(POLE_RADIUS, POLE_RADIUS, WALL_HEIGHT - floorHeight, 12), poleMat);
+        pole.name = `interior_${i}_pole_${side}${p++}`;
+        pole.position.set(d.x + (e * d.width) / 2, floorHeight + (WALL_HEIGHT - floorHeight) / 2, s * (width / 2 - POLE_INSET));
+        group.add(pole);
+      }
+    }
+  }
+  return group;
+}
+
+function buildPantograph(type: VehicleType, x: number): THREE.Group {
+  const arm = (len: number, name: string) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.05, 0.05), new THREE.MeshStandardMaterial({ color: 0x555555 }));
+    m.name = name;
+    m.position.x = len / 2;
+    return m;
+  };
+  const LOWER = 1.2, UPPER = 1.2;
+  const group = new THREE.Group();
+  group.name = 'pantograph';
+  group.position.set(x, type.specs.height, 0);
+
+  // Kinematic chain: rotating lower moves upper and head. Folded at rest (arms nearly flat, pointing +x).
+  const lower = new THREE.Group();
+  lower.name = 'panto_lower';
+  lower.rotation.z = 0.05;
+  lower.add(arm(LOWER, 'panto_lower_arm'));
+  const upper = new THREE.Group();
+  upper.name = 'panto_upper';
+  upper.position.x = LOWER;
+  upper.rotation.z = -0.1;
+  upper.add(arm(UPPER, 'panto_upper_arm'));
+  const head = new THREE.Group();
+  head.name = 'panto_head';
+  head.position.x = UPPER;
+  head.rotation.z = 0.05;
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.04, 1.6), new THREE.MeshStandardMaterial({ color: 0x777777 }));
+  bar.name = 'panto_head_bar';
+  head.add(bar);
+
+  upper.add(head);
+  lower.add(upper);
+  group.add(lower);
+  return group;
+}
+
+/** Adds doors, running gear, pantograph, lights, signs, fleet planes and interior to `body` (section-local coordinates). */
+export function addParts(type: VehicleType, i: number, body: THREE.Group, counters: PartCounters): void {
+  const section = type.sections[i];
+
+  body.add(buildInterior(type, i));
+  for (const d of section.doors) body.add(buildDoor(type, d));
+
+  section.runningGear.forEach((g, k) => {
+    const bogie = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.6, 2.2), new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.8 }));
+    bogie.name = `bogie_${i}_${k}`;
+    bogie.position.set(g.x, 0, 0);
+    body.add(bogie);
+  });
+
+  if (section.pantograph) body.add(buildPantograph(type, section.pantograph.x));
+
+  for (const l of section.lights) {
+    const color = new THREE.Color(l.color);
+    const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0 });
+    const mesh = planeMesh(l, mat);
+    const k = counters.light.get(l.name) ?? 0;
+    counters.light.set(l.name, k + 1);
+    mesh.name = `light_${l.name}_${k}`;
+    mesh.userData.light = l.name;
+    body.add(mesh);
+  }
+
+  const blackSign = () => new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.6 });
+  for (const s of section.signs) {
+    const mesh = planeMesh(s, blackSign());
+    mesh.name = `sign_${s.id}`;
+    mesh.userData.sign = { id: s.id, kind: 'destination' };
+    body.add(mesh);
+  }
+  for (const f of section.fleetNumbers) {
+    const k = counters.fleet++;
+    const mesh = planeMesh(f, blackSign());
+    mesh.name = `fleet_${k}`;
+    mesh.userData.sign = { id: `fleet_${k}`, kind: 'fleet' };
+    body.add(mesh);
+  }
+}

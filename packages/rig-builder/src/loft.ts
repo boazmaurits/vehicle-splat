@@ -4,7 +4,7 @@ import type { NoseDef, Vec2 } from '@vs/vehicle-type';
 const EPS = 1e-9;
 
 /** Linear interpolation of the nose stations at t (0 = start of nose, 1 = extreme). */
-function sampleNose(def: NoseDef, t: number): { widthScale: number; heightScale: number } {
+export function sampleNose(def: NoseDef, t: number): { widthScale: number; heightScale: number } {
   const st = [...def.stations].sort((a, b) => a.t - b.t);
   if (t <= st[0].t) return st[0];
   const last = st[st.length - 1];

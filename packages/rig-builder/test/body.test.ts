@@ -66,7 +66,73 @@ describe('buildBody', () => {
         maxZ = Math.max(maxZ, pos.getZ(k));
       }
     }
-    expect(maxZ - minZ).toBeLessThan(2.4 * 0.9 + 0.01);
+    const last = gvb15g.sections[i].nose!.stations.at(-1)!;
+    expect(maxZ - minZ).toBeLessThan(2.4 * last.widthScale + 0.01);
+  });
+
+  it('mid-nose ring z-extent matches the interpolated widthScale', () => {
+    const nose = gvb15g.sections[0].nose!;
+    const mid = nose.stations.find((s) => s.t === 0.5)!;
+    const shell = buildBody(gvb15g, 0).getObjectByName('shell_0') as THREE.Mesh;
+    const pos = shell.geometry.getAttribute('position');
+    const xMid = gvb15g.sections[0].length / 2 - nose.length / 2;
+    let minZ = Infinity, maxZ = -Infinity;
+    for (let k = 0; k < pos.count; k++) {
+      if (Math.abs(pos.getX(k) - xMid) < 1e-4) {
+        minZ = Math.min(minZ, pos.getZ(k));
+        maxZ = Math.max(maxZ, pos.getZ(k));
+      }
+    }
+    expect(Number.isFinite(minZ)).toBe(true);
+    expect(maxZ - minZ).toBeCloseTo(2.4 * mid.widthScale, 2);
+  });
+
+  it('underframe vertices (y <= floorHeight) keep their y at the nose extreme', () => {
+    const fh = gvb15g.specs.floorHeight;
+    const under = new Set(gvb15g.crossSection.map((p) => p[1]).filter((y) => y <= fh).map((y) => y.toFixed(4)));
+    const shell = buildBody(gvb15g, 0).getObjectByName('shell_0') as THREE.Mesh;
+    const pos = shell.geometry.getAttribute('position');
+    let maxX = -Infinity;
+    for (let k = 0; k < pos.count; k++) maxX = Math.max(maxX, pos.getX(k));
+    let n = 0;
+    for (let k = 0; k < pos.count; k++) {
+      if (Math.abs(pos.getX(k) - maxX) < 1e-6 && pos.getY(k) <= fh) {
+        expect(under.has(pos.getY(k).toFixed(4))).toBe(true);
+        n++;
+      }
+    }
+    expect(n).toBeGreaterThan(0);
+  });
+
+  it('floor stays inside the shell in nose sections', () => {
+    const cs = gvb15g.crossSection;
+    const m = 2 * cs.length - 2; // closed ring size (both centreline points appear once); right half (bottom -> roof) is the first cs.length vertices
+    const { floorHeight } = gvb15g.specs;
+    for (const i of [0, gvb15g.sections.length - 1]) {
+      const b = buildBody(gvb15g, i);
+      const floor = (b.getObjectByName(`floor_${i}`) as THREE.Mesh).geometry.getAttribute('position');
+      const shell = (b.getObjectByName(`shell_${i}`) as THREE.Mesh).geometry.getAttribute('position');
+      const rings = Math.floor((shell.count - 2 * (m + 1)) / m);
+      // wall half-width of ring r at height y (right half polyline)
+      const wallAt = (r: number, y: number): number => {
+        for (let k = 0; k < cs.length - 1; k++) {
+          const a = r * m + k, c = r * m + k + 1;
+          const ya = shell.getY(a), yc = shell.getY(c);
+          if (y >= ya && y <= yc && yc > ya) return shell.getZ(a) + ((shell.getZ(c) - shell.getZ(a)) * (y - ya)) / (yc - ya);
+        }
+        return Infinity;
+      };
+      for (let k = 0; k < floor.count; k++) {
+        let best = 0;
+        for (let r = 1; r < rings; r++) {
+          if (Math.abs(shell.getX(r * m) - floor.getX(k)) < Math.abs(shell.getX(best * m) - floor.getX(k))) best = r;
+        }
+        const slack = 0.02; // ring spacing vs. taper
+        for (const y of [floorHeight - 0.05, floorHeight]) {
+          expect(Math.abs(floor.getZ(k))).toBeLessThan(wallAt(best, y) + slack);
+        }
+      }
+    }
   });
 
   it('body origin at centre, top of rail', () => {
