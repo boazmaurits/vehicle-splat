@@ -1,0 +1,127 @@
+import * as THREE from 'three';
+import type { NoseDef, Vec2 } from '@vs/vehicle-type';
+
+const EPS = 1e-9;
+
+/** Linear interpolation of the nose stations at t (0 = start of nose, 1 = extreme). */
+function sampleNose(def: NoseDef, t: number): { widthScale: number; heightScale: number } {
+  const st = [...def.stations].sort((a, b) => a.t - b.t);
+  if (t <= st[0].t) return st[0];
+  const last = st[st.length - 1];
+  if (t >= last.t) return last;
+  for (let k = 0; k < st.length - 1; k++) {
+    const a = st[k], b = st[k + 1];
+    if (t <= b.t) {
+      const f = b.t === a.t ? 0 : (t - a.t) / (b.t - a.t);
+      return {
+        widthScale: a.widthScale + (b.widthScale - a.widthScale) * f,
+        heightScale: a.heightScale + (b.heightScale - a.heightScale) * f,
+      };
+    }
+  }
+  return last;
+}
+
+/**
+ * Loft a closed shell along x (section-local, centred on 0, spanning -length/2..+length/2).
+ * `crossSection` is the right-half outline (z >= 0) from bottom centre to roof centre; it is mirrored for the left half.
+ * With a nose, over the last `nose.def.length` metres (at the front or rear end) widthScale scales z and
+ * heightScale scales y above `floorHeight` only. Ends are capped with a fan.
+ * `floorHeight` is not part of the nose def, so it is passed as an optional trailing argument (default 0).
+ */
+export function loftSection(
+  crossSection: Vec2[],
+  length: number,
+  nose?: { atFront: boolean; def: NoseDef },
+  ringsPerMetre = 4,
+  floorHeight = 0,
+): THREE.BufferGeometry {
+  // Closed ring: right half bottom->roof, then mirrored left half roof->bottom (skipping points on the centreline).
+  const ring: Vec2[] = [...crossSection];
+  for (let k = crossSection.length - 1; k >= 0; k--) {
+    if (crossSection[k][0] > EPS) ring.push([-crossSection[k][0], crossSection[k][1]]);
+  }
+  const m = ring.length;
+
+  // Ring x positions, front-to-back sorted ascending.
+  const half = length / 2;
+  const noseLen = nose ? Math.min(nose.def.length, length) : 0;
+  const xs: number[] = [];
+  const span = (a: number, b: number, perMetre: number) => {
+    const n = Math.max(1, Math.ceil((b - a) * perMetre - 1e-9));
+    for (let k = 0; k <= n; k++) xs.push(a + ((b - a) * k) / n);
+  };
+  if (!nose) {
+    span(-half, half, ringsPerMetre);
+  } else {
+    const noseRings = ringsPerMetre * 2;
+    const noseStart = nose.atFront ? half - noseLen : -half;
+    const noseEnd = nose.atFront ? half : -half + noseLen;
+    const parts: [number, number, number][] = nose.atFront
+      ? [[-half, noseStart, ringsPerMetre], [noseStart, noseEnd, noseRings]]
+      : [[noseStart, noseEnd, noseRings], [noseEnd, half, ringsPerMetre]];
+    for (const [a, b, r] of parts) {
+      if (b - a < EPS) continue;
+      const before = xs.length;
+      span(a, b, r);
+      if (before > 0) xs.splice(before, 1); // drop duplicate boundary ring
+    }
+  }
+
+  const noseT = (x: number): number => {
+    if (!nose || noseLen <= 0) return -1;
+    const d = nose.atFront ? x - (half - noseLen) : -half + noseLen - x;
+    return d < 0 ? -1 : Math.min(1, d / noseLen);
+  };
+
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const ringPoint = (x: number, p: Vec2): [number, number, number] => {
+    let z = p[0];
+    let y = p[1];
+    const t = noseT(x);
+    if (t >= 0 && nose) {
+      const s = sampleNose(nose.def, t);
+      z *= s.widthScale;
+      if (y > floorHeight) y = floorHeight + (y - floorHeight) * s.heightScale;
+    }
+    return [x, y, z];
+  };
+
+  // Shell vertices
+  for (const x of xs) for (const p of ring) positions.push(...ringPoint(x, p));
+  for (let r = 0; r < xs.length - 1; r++) {
+    for (let i = 0; i < m; i++) {
+      const j = (i + 1) % m;
+      const a0 = r * m + i, a1 = r * m + j, b0 = (r + 1) * m + i, b1 = (r + 1) * m + j;
+      indices.push(a0, b0, a1, a1, b0, b1);
+    }
+  }
+
+  // Caps: duplicated ring + centroid fan
+  const cap = (r: number, front: boolean) => {
+    const base = positions.length / 3;
+    let cy = 0, cz = 0;
+    for (const p of ring) {
+      const v = ringPoint(xs[r], p);
+      positions.push(...v);
+      cy += v[1];
+      cz += v[2];
+    }
+    positions.push(xs[r], cy / m, cz / m);
+    const c = base + m;
+    for (let i = 0; i < m; i++) {
+      const a = base + i, b = base + ((i + 1) % m);
+      if (front) indices.push(c, b, a);
+      else indices.push(c, a, b);
+    }
+  };
+  cap(xs.length - 1, true);
+  cap(0, false);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}

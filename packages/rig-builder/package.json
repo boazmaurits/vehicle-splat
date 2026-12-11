@@ -9,6 +9,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@vs/vehicle-type": "*",
     "three": "^0.187.0"
   },
   "devDependencies": {
