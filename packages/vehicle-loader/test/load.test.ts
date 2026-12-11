@@ -1,0 +1,31 @@
+// @vitest-environment jsdom
+import { describe, it, expect } from 'vitest';
+import { gvb15g } from '@vs/vehicle-type';
+import { buildRig, exportGlb, vehicleJson } from '@vs/rig-builder';
+import { loadVehicle } from '../src';
+
+const mockFetch = (files: Record<string, () => Response>) =>
+  (async (url: string) => (files[url] ? files[url]() : new Response('nope', { status: 404 }))) as unknown as typeof fetch;
+
+describe('loadVehicle', () => {
+  it('rejects invalid vehicle.json', async () => {
+    const bad = vehicleJson({ ...gvb15g, specs: { ...gvb15g.specs, length: 31 } }, 'rig');
+    const fetch = mockFetch({ 'http://x/v/vehicle.json': () => Response.json(bad) });
+    await expect(loadVehicle('http://x/v/', { fetch })).rejects.toThrow(/sections/);
+  });
+
+  it('rejects on HTTP error with the URL', async () => {
+    await expect(loadVehicle('http://x/v', { fetch: mockFetch({}) })).rejects.toThrow('http://x/v/vehicle.json');
+  });
+
+  it('returns working vehicle', async () => {
+    const glb = await exportGlb(buildRig(gvb15g));
+    const fetch = mockFetch({
+      'http://x/v/vehicle.json': () => Response.json(vehicleJson(gvb15g, 'rig')),
+      'http://x/v/vehicle.glb': () => new Response(glb),
+    });
+    const v = await loadVehicle('http://x/v', { fetch });
+    expect(v.bodyCount).toBe(5);
+    expect(() => v.setDoor('R1', 1)).not.toThrow();
+  });
+});

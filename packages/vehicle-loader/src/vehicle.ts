@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { LightName, VehicleType } from '@vs/vehicle-type';
 import { BellowsDeformer } from './bellows';
 import type { Destination } from './dotmatrix';
+import { poseBodies, type SampleTrack } from './track';
 import { DestinationSign, FleetSign, defaultCreateCanvas } from './signs';
 
 export interface VehicleOptions {
@@ -164,6 +165,15 @@ export class Vehicle {
       m.multiply(tmp.makeTranslation(-gap / 2 - lenB / 2, 0, 0));
       this.setBodyTransform(k + 1, m);
     }
+  }
+
+  /**
+   * Poses every body on a track; sFront is the arc position of the front extreme (arc increases in the travel
+   * direction). Transforms are in vehicle-root space, so the simulator places the root. Calls update() afterwards.
+   */
+  poseOnTrack(sample: SampleTrack, sFront: number): void {
+    poseBodies(this.type, sample, sFront).forEach((m, i) => this.setBodyTransform(i, m));
+    this.update();
   }
 
   setDoor(id: string, open: number): void {
