@@ -1,13 +1,21 @@
 import * as THREE from 'three';
 import { sectionOffsets, type NoseDef, type VehicleType } from '@vs/vehicle-type';
-import { loftSection, sampleNose } from './loft';
+import { loftSection, sampleNose, type Aperture } from './loft';
 
 const FLOOR_THICKNESS = 0.05;
 const FLOOR_SIDE_INSET = 0.3; // per side, keeps the floor box inside the (possibly narrowed) shell
 const FLOOR_END_INSET = 0.01;
 const NOSE_STEPS = 8;
 
-const shellMaterial = () => new THREE.MeshStandardMaterial({ color: 0x9a9a9a, roughness: 0.7, metalness: 0.1 });
+// Double-sided: the shell has door openings, so its inside is visible (roof, far wall) through an open door.
+const shellMaterial = () => new THREE.MeshStandardMaterial({ color: 0x9a9a9a, roughness: 0.7, metalness: 0.1, side: THREE.DoubleSide });
+const floorMaterial = () => new THREE.MeshStandardMaterial({ color: 0x9a9a9a, roughness: 0.7, metalness: 0.1 });
+
+/** Door openings of section i, cut into its shell: door width x door height from floorHeight. */
+export function shellApertures(type: VehicleType, i: number): Aperture[] {
+  const fh = type.specs.floorHeight;
+  return type.sections[i].doors.map((d) => ({ side: d.side, x0: d.x - d.width / 2, x1: d.x + d.width / 2, y0: fh, y1: fh + d.height }));
+}
 
 /**
  * Floor slab, top at floorHeight. Plan outline is a rectangle (width - 2*inset wide) that, in a nose section,
@@ -50,10 +58,10 @@ export function buildBody(type: VehicleType, i: number): THREE.Group {
   group.name = `body_${i}`;
   group.position.set(sectionOffsets(type)[i], 0, 0);
 
-  const shell = new THREE.Mesh(loftSection(type.crossSection, section.length, nose, 4, floorHeight), shellMaterial());
+  const shell = new THREE.Mesh(loftSection(type.crossSection, section.length, nose, 4, floorHeight, shellApertures(type, i)), shellMaterial());
   shell.name = `shell_${i}`;
 
-  const floor = new THREE.Mesh(floorGeometry(type, i, nose), shellMaterial());
+  const floor = new THREE.Mesh(floorGeometry(type, i, nose), floorMaterial());
   floor.name = `floor_${i}`;
 
   group.add(shell, floor);

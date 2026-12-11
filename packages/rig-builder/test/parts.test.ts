@@ -47,7 +47,7 @@ describe('buildRig', () => {
     expect(l0.x).toBeGreaterThan(l1.x);
   });
 
-  it('door leaves are 0.04 thick, flush with shell and span floor..floor+height', () => {
+  it('door leaves are 0.04 thick, outer face on the wall line, span floor..floor+height', () => {
     const leaf = rig.getObjectByName('door_R2_leaf_0') as THREE.Mesh;
     const box = new THREE.Box3().setFromObject(leaf);
     expect(box.max.z - box.min.z).toBeCloseTo(0.04, 4);
@@ -85,6 +85,83 @@ describe('buildRig', () => {
       if (o instanceof THREE.Mesh && (o.material as THREE.MeshStandardMaterial).color.getHexString() === 'f2c200') poles++;
     });
     expect(poles).toBeGreaterThan(0);
+  });
+});
+
+describe('door apertures', () => {
+  const doors = gvb15g.sections.flatMap((sec, i) => sec.doors.map((d) => ({ d, i })));
+  const fh = gvb15g.specs.floorHeight;
+  /** Points inside each door rectangle (near the centre, off the leaf seam, and inset corners), section-local. */
+  const samples = (d: (typeof doors)[number]['d']) =>
+    [[0.1, 0.5], [-0.45, 0.05], [0.45, 0.05], [-0.45, 0.95], [0.45, 0.95]].map(([fx, fy]) => [d.x + fx * d.width, fh + fy * d.height]);
+
+  it('the shell has a hole at every door: rays from outside miss the near wall', () => {
+    const rig = buildRig(gvb15g);
+    const ray = new THREE.Raycaster();
+    const bad: string[] = [];
+    for (const { d, i } of doors) {
+      const shell = rig.getObjectByName(`shell_${i}`) as THREE.Mesh;
+      const probe = new THREE.Mesh(shell.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+      probe.updateMatrixWorld(true);
+      const s = d.side === 'R' ? 1 : -1;
+      for (const [x, y] of samples(d)) {
+        ray.set(new THREE.Vector3(x, y, s * 5), new THREE.Vector3(0, 0, -s));
+        const near = ray.intersectObject(probe).filter((h) => h.point.z * s > 0);
+        if (near.length) bad.push(`${d.id} @ (${x.toFixed(2)}, ${y.toFixed(2)}) hits shell at z=${near[0].point.z.toFixed(3)}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('the shell is still closed next to a door', () => {
+    const rig = buildRig(gvb15g);
+    const ray = new THREE.Raycaster();
+    const { d, i } = doors.find(({ d }) => d.id === 'R2')!;
+    const shell = rig.getObjectByName(`shell_${i}`) as THREE.Mesh;
+    const probe = new THREE.Mesh(shell.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    probe.updateMatrixWorld(true);
+    for (const [x, y] of [[d.x + d.width / 2 + 0.05, fh + 1], [d.x, fh + d.height + 0.05], [d.x - d.width / 2 - 0.05, fh + 1]]) {
+      ray.set(new THREE.Vector3(x, y, 5), new THREE.Vector3(0, 0, -1));
+      const hit = ray.intersectObject(probe)[0];
+      expect(hit?.point.z).toBeCloseTo(1.2, 3);
+    }
+  });
+
+  it('closed door: the first thing a ray through the opening hits is a leaf', () => {
+    const rig = buildRig(gvb15g);
+    rig.updateMatrixWorld(true);
+    const ray = new THREE.Raycaster();
+    for (const { d, i } of doors) {
+      const body = rig.getObjectByName(`body_${i}`)!;
+      const s = d.side === 'R' ? 1 : -1;
+      for (const [x, y] of samples(d)) {
+        const o = new THREE.Vector3(x, y, s * 5).applyMatrix4(body.matrixWorld);
+        ray.set(o, new THREE.Vector3(0, 0, -s));
+        const hit = ray.intersectObject(rig, true)[0];
+        expect(hit?.object.name, `${d.id} @ ${x.toFixed(2)},${y.toFixed(2)}`).toMatch(new RegExp(`^door_${d.id}_leaf_\\d$`));
+      }
+    }
+  });
+
+  it('interior walls leave the door openings free', () => {
+    const rig = buildRig(gvb15g);
+    rig.updateMatrixWorld(true);
+    for (const { d, i } of doors) {
+      const body = rig.getObjectByName(`body_${i}`)!;
+      const interior = rig.getObjectByName(`interior_${i}`)!;
+      const s = d.side === 'R' ? 1 : -1;
+      let walls = 0;
+      interior.traverse((o) => {
+        if (!o.name.startsWith(`interior_${i}_wall_${d.side}`)) return;
+        walls++;
+        const box = new THREE.Box3().setFromObject(o);
+        box.applyMatrix4(body.matrixWorld.clone().invert());
+        const overlap = Math.min(box.max.x, d.x + d.width / 2) - Math.max(box.min.x, d.x - d.width / 2);
+        expect(overlap, `${o.name} vs door ${d.id}`).toBeLessThanOrEqual(1e-6);
+        expect(Math.sign(box.min.z + box.max.z)).toBe(s);
+      });
+      expect(walls).toBeGreaterThan(0);
+    }
   });
 });
 

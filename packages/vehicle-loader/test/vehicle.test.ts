@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { gvb15g } from '@vs/vehicle-type';
 import { buildRig } from '@vs/rig-builder';
 import { Vehicle, createVehicle } from '../src';
+import { nearWallHits } from './doorRays';
 
 const make = () => createVehicle(buildRig(gvb15g), gvb15g);
 const body = (v: Vehicle, i: number) => v.object3d.getObjectByName(`body_${i}`)!;
@@ -93,6 +94,15 @@ describe('Vehicle', () => {
     const l1 = v.object3d.getObjectByName('door_L3_leaf_1')!;
     expect(Math.abs(l0.position.x - l1.position.x)).toBeGreaterThanOrEqual(1.2);
     expect(l0.position.x).toBeGreaterThan(l1.position.x);
+  });
+
+  it('door opening: closed shows only the leaves, open shows the interior (no shell, no leaf)', () => {
+    const v = make();
+    expect(nearWallHits(v, 'R3', false)).toEqual([]);
+    v.setDoor('R3', 1);
+    v.setDoor('L3', 1);
+    expect(nearWallHits(v, 'R3', true)).toEqual([]);
+    expect(nearWallHits(v, 'L3', true)).toEqual([]);
   });
 
   it('setPantograph(1) puts head at 5.6 m', () => {

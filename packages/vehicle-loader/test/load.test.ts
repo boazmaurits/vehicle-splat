@@ -3,9 +3,19 @@ import { describe, it, expect } from 'vitest';
 import { gvb15g } from '@vs/vehicle-type';
 import { buildRig, exportGlb, vehicleJson } from '@vs/rig-builder';
 import { loadVehicle } from '../src';
+import { nearWallHits } from './doorRays';
 
 const mockFetch = (files: Record<string, () => Response>) =>
   (async (url: string) => (files[url] ? files[url]() : new Response('nope', { status: 404 }))) as unknown as typeof fetch;
+
+async function loadFixture(type = gvb15g) {
+  const glb = await exportGlb(buildRig(type));
+  const fetch = mockFetch({
+    'http://x/v/vehicle.json': () => Response.json(vehicleJson(type, 'rig')),
+    'http://x/v/vehicle.glb': () => new Response(glb),
+  });
+  return loadVehicle('http://x/v', { fetch });
+}
 
 describe('loadVehicle', () => {
   it('rejects invalid vehicle.json', async () => {
@@ -27,5 +37,12 @@ describe('loadVehicle', () => {
     const v = await loadVehicle('http://x/v', { fetch });
     expect(v.bodyCount).toBe(5);
     expect(() => v.setDoor('R1', 1)).not.toThrow();
+  });
+
+  it('glb path: an open door shows the interior through the shell aperture', async () => {
+    const v = await loadFixture();
+    expect(nearWallHits(v, 'R3', false)).toEqual([]);
+    v.setDoor('R3', 1);
+    expect(nearWallHits(v, 'R3', true)).toEqual([]);
   });
 });

@@ -16,6 +16,7 @@ import type { DoorDef, LightDef, SectionDef, SignDef, PlaneDef, VehicleType, Vec
 const DOOR_W = 1.3;
 const DOOR_H = 2.05;
 const HALF_W = 1.2;
+const FLOOR_H = 0.31;
 
 const door = (id: string, side: 'L' | 'R', x: number): DoorDef => ({
   id,
@@ -36,12 +37,12 @@ function doorsFor(xs: number[], first: number): DoorDef[] {
   return out;
 }
 
-/** One door light above each door, on the matching side. */
+/** One door light above each door (15 cm above the opening), on the matching side. */
 const doorLights = (doors: DoorDef[]): LightDef[] =>
   doors.map((d) => ({
     name: 'door',
     color: '#fff4d6',
-    position: [d.x, DOOR_H + 0.15, d.side === 'R' ? HALF_W : -HALF_W],
+    position: [d.x, FLOOR_H + DOOR_H + 0.15, d.side === 'R' ? HALF_W : -HALF_W],
     size: [0.3, 0.1],
     side: d.side,
   }));
@@ -154,7 +155,7 @@ export const gvb15g: VehicleType = {
   schemaVersion: 1,
   id: 'gvb-15g',
   name: 'GVB 15G',
-  specs: { length: 30.0, width: 2.4, floorHeight: 0.31, height: 3.45 },
+  specs: { length: 30.0, width: 2.4, floorHeight: FLOOR_H, height: 3.45 },
   crossSection,
   jointGap: 0.6,
   sections: [cab, middle1, middle2, middle3, rear],

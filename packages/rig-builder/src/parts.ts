@@ -94,7 +94,6 @@ function buildInterior(type: VehicleType, i: number): THREE.Group {
   const atFront = i === 0;
   let x0 = -half, x1 = half;
   if (section.nose) { if (atFront) x1 -= noseLen; else x0 += noseLen; }
-  const wallLen = Math.max(0, x1 - x0);
   const zWall = width / 2 - WALL_INSET - WALL_THICKNESS / 2;
 
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xd8d8d0, roughness: 0.9 });
@@ -103,22 +102,26 @@ function buildInterior(type: VehicleType, i: number): THREE.Group {
 
   for (const side of ['L', 'R'] as const) {
     const s = sideSign(side);
-    if (wallLen > 0) {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(wallLen, WALL_HEIGHT - floorHeight, WALL_THICKNESS), wallMat);
-      wall.name = `interior_${i}_wall_${side}`;
-      wall.position.set((x0 + x1) / 2, floorHeight + (WALL_HEIGHT - floorHeight) / 2, s * zWall);
-      group.add(wall);
-    }
-
-    // Seat blocks: one per 1.6 m of wall between this side's doors.
+    // Wall segments and seat blocks fill the gaps between this side's door openings.
     const doors = section.doors.filter((d) => d.side === side).sort((a, b) => a.x - b.x);
     const gaps: [number, number][] = [];
     let cursor = x0;
     for (const d of doors) {
-      gaps.push([cursor, d.x - d.width / 2]);
-      cursor = d.x + d.width / 2;
+      gaps.push([cursor, Math.min(x1, d.x - d.width / 2)]);
+      cursor = Math.max(cursor, d.x + d.width / 2);
     }
     gaps.push([cursor, x1]);
+
+    let w = 0;
+    for (const [a, b] of gaps) {
+      if (b - a < 0.01) continue;
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(b - a, WALL_HEIGHT - floorHeight, WALL_THICKNESS), wallMat);
+      wall.name = `interior_${i}_wall_${side}${w++}`;
+      wall.position.set((a + b) / 2, floorHeight + (WALL_HEIGHT - floorHeight) / 2, s * zWall);
+      group.add(wall);
+    }
+
+    // Seat blocks: one per 1.6 m of wall between this side's doors.
     let n = 0;
     for (const [a, b] of gaps) {
       const count = Math.floor((b - a) / SEAT_PITCH + 1e-9);

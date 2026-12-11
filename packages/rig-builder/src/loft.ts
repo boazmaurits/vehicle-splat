@@ -2,6 +2,35 @@ import * as THREE from 'three';
 import type { NoseDef, Vec2 } from '@vs/vehicle-type';
 
 const EPS = 1e-9;
+const MERGE = 1e-6;
+
+/** Rectangular hole in one side wall of the shell (section-local x, y); used for door openings. */
+export interface Aperture {
+  side: 'L' | 'R';
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
+/**
+ * Inserts a vertex wherever a cross-section segment crosses one of `ys` (strictly between its end points), so that
+ * aperture edges at those heights land on ring vertices.
+ */
+export function refineCrossSection(cs: Vec2[], ys: number[]): Vec2[] {
+  const out: Vec2[] = [cs[0]];
+  for (let k = 0; k < cs.length - 1; k++) {
+    const [za, ya] = cs[k], [zb, yb] = cs[k + 1];
+    const lo = Math.min(ya, yb), hi = Math.max(ya, yb);
+    const cuts = [...new Set(ys)]
+      .filter((y) => y > lo + MERGE && y < hi - MERGE)
+      .map((y) => (y - ya) / (yb - ya))
+      .sort((a, b) => a - b);
+    for (const f of cuts) out.push([za + (zb - za) * f, ya + (yb - ya) * f]);
+    out.push(cs[k + 1]);
+  }
+  return out;
+}
 
 /** Linear interpolation of the nose stations at t (0 = start of nose, 1 = extreme). */
 export function sampleNose(def: NoseDef, t: number): { widthScale: number; heightScale: number } {
@@ -28,6 +57,9 @@ export function sampleNose(def: NoseDef, t: number): { widthScale: number; heigh
  * With a nose, over the last `nose.def.length` metres (at the front or rear end) widthScale scales z and
  * heightScale scales y above `floorHeight` only. Ends are capped with a fan.
  * `floorHeight` is not part of the nose def, so it is passed as an optional trailing argument (default 0).
+ * `apertures` cut rectangular holes in the side walls (door openings): rings are added at their x edges, the
+ * cross-section gets vertices at their y edges, and wall quads inside a rectangle are not emitted. The shell stays
+ * closed everywhere else.
  */
 export function loftSection(
   crossSection: Vec2[],
@@ -35,11 +67,13 @@ export function loftSection(
   nose?: { atFront: boolean; def: NoseDef },
   ringsPerMetre = 4,
   floorHeight = 0,
+  apertures: Aperture[] = [],
 ): THREE.BufferGeometry {
+  const cs = refineCrossSection(crossSection, apertures.flatMap((a) => [a.y0, a.y1]));
   // Closed ring: right half bottom->roof, then mirrored left half roof->bottom (skipping points on the centreline).
-  const ring: Vec2[] = [...crossSection];
-  for (let k = crossSection.length - 1; k >= 0; k--) {
-    if (crossSection[k][0] > EPS) ring.push([-crossSection[k][0], crossSection[k][1]]);
+  const ring: Vec2[] = [...cs];
+  for (let k = cs.length - 1; k >= 0; k--) {
+    if (cs[k][0] > EPS) ring.push([-cs[k][0], cs[k][1]]);
   }
   const m = ring.length;
 
@@ -68,6 +102,11 @@ export function loftSection(
     }
   }
 
+  // Extra rings at the aperture x edges (inside the section), so the holes have straight vertical edges.
+  for (const a of apertures) for (const x of [a.x0, a.x1]) if (x > -half + MERGE && x < half - MERGE) xs.push(x);
+  xs.sort((a, b) => a - b);
+  for (let k = xs.length - 1; k > 0; k--) if (xs[k] - xs[k - 1] < MERGE) xs.splice(k, 1);
+
   const noseT = (x: number): number => {
     if (!nose || noseLen <= 0) return -1;
     const d = nose.atFront ? x - (half - noseLen) : -half + noseLen - x;
@@ -90,9 +129,16 @@ export function loftSection(
 
   // Shell vertices
   for (const x of xs) for (const p of ring) positions.push(...ringPoint(x, p));
+  const inAperture = (r: number, i: number, j: number): boolean => {
+    const x = (xs[r] + xs[r + 1]) / 2;
+    const p = positions, ia = (r * m + i) * 3, ib = (r * m + j) * 3;
+    const y = (p[ia + 1] + p[ib + 1]) / 2, z = (p[ia + 2] + p[ib + 2]) / 2;
+    return apertures.some((a) => (a.side === 'R' ? z > 0 : z < 0) && x > a.x0 && x < a.x1 && y > a.y0 && y < a.y1);
+  };
   for (let r = 0; r < xs.length - 1; r++) {
     for (let i = 0; i < m; i++) {
       const j = (i + 1) % m;
+      if (inAperture(r, i, j)) continue;
       const a0 = r * m + i, a1 = r * m + j, b0 = (r + 1) * m + i, b1 = (r + 1) * m + j;
       indices.push(a0, b0, a1, a1, b0, b1);
     }

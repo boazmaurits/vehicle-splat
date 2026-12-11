@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { gvb15g, sectionOffsets } from '@vs/vehicle-type';
-import { buildBody } from '../src/body';
+import { buildBody, shellApertures } from '../src/body';
+import { refineCrossSection } from '../src/loft';
 
 const bodies = () => gvb15g.sections.map((_, i) => buildBody(gvb15g, i));
 const bboxOf = (objs: THREE.Object3D[]) => {
@@ -105,10 +106,11 @@ describe('buildBody', () => {
   });
 
   it('floor stays inside the shell in nose sections', () => {
-    const cs = gvb15g.crossSection;
-    const m = 2 * cs.length - 2; // closed ring size (both centreline points appear once); right half (bottom -> roof) is the first cs.length vertices
     const { floorHeight } = gvb15g.specs;
     for (const i of [0, gvb15g.sections.length - 1]) {
+      // the loft refines the cross-section at the door aperture heights
+      const cs = refineCrossSection(gvb15g.crossSection, shellApertures(gvb15g, i).flatMap((a) => [a.y0, a.y1]));
+      const m = 2 * cs.length - 2; // closed ring size (both centreline points appear once); right half (bottom -> roof) is the first cs.length vertices
       const b = buildBody(gvb15g, i);
       const floor = (b.getObjectByName(`floor_${i}`) as THREE.Mesh).geometry.getAttribute('position');
       const shell = (b.getObjectByName(`shell_${i}`) as THREE.Mesh).geometry.getAttribute('position');
