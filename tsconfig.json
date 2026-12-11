@@ -1,0 +1,8 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/vehicle-type" },
+    { "path": "packages/rig-builder" },
+    { "path": "packages/vehicle-loader" }
+  ]
+}
