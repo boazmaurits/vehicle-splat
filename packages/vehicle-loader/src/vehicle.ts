@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { LightName, VehicleType } from '@vs/vehicle-type';
 import { BellowsDeformer } from './bellows';
+import type { Destination } from './dotmatrix';
+import { DestinationSign, FleetSign, defaultCreateCanvas } from './signs';
 
 export interface VehicleOptions {
   createCanvas?: () => HTMLCanvasElement;
@@ -43,6 +45,8 @@ export class Vehicle {
   private readonly lights = new Map<string, THREE.MeshStandardMaterial[]>();
   private readonly bellows: BellowsDeformer[] = [];
   private panto: PantoState | null = null;
+  private readonly destSigns = new Map<string, DestinationSign>();
+  private readonly fleetSigns: FleetSign[] = [];
 
   constructor(readonly root: THREE.Object3D, private readonly type: VehicleType, opts: VehicleOptions = {}) {
     this.object3d = root;
@@ -68,6 +72,8 @@ export class Vehicle {
       }
     });
 
+    this.registerSigns();
+
     const pg = root.getObjectByName('pantograph');
     if (pg) this.registerPantograph(pg);
 
@@ -86,6 +92,24 @@ export class Vehicle {
     this.doors.set(d.id, { side: d.side === 'R' ? 1 : -1, leafWidth: d.width / d.leaves, leaves });
   }
 
+  private registerSigns() {
+    const createCanvas = this.opts.createCanvas ?? defaultCreateCanvas;
+    const signDefs = new Map(this.type.sections.flatMap((sec) => sec.signs).map((d) => [d.id, d]));
+    const fleetDefs = this.type.sections.flatMap((sec) => sec.fleetNumbers);
+    this.root.traverse((o) => {
+      const sign = o.userData.sign as { id: string; kind: 'destination' | 'fleet' } | undefined;
+      if (!sign || !(o as THREE.Mesh).isMesh) return;
+      const mesh = o as THREE.Mesh;
+      if (sign.kind === 'destination') {
+        const def = signDefs.get(sign.id);
+        if (def) this.destSigns.set(sign.id, new DestinationSign(mesh, def.cols, def.rows, createCanvas));
+      } else {
+        const def = fleetDefs[Number(sign.id.slice('fleet_'.length))];
+        if (def) this.fleetSigns.push(new FleetSign(mesh, def.size as [number, number], createCanvas));
+      }
+    });
+  }
+
   private registerPantograph(pg: THREE.Object3D) {
     const lower = pg.getObjectByName('panto_lower');
     const upper = pg.getObjectByName('panto_upper');
@@ -97,13 +121,24 @@ export class Vehicle {
     this.panto = { lower, upper, head, l1, l2, baseY: pg.position.y, rest, restHeadX };
   }
 
+  private checkIndex(what: string, i: number, count: number): void {
+    if (!Number.isInteger(i) || i < 0 || i >= count) throw new RangeError(`${what} index ${i} out of range [0, ${count - 1}]`);
+  }
+
+  /**
+   * Sets body i's transform directly. setBodyTransform is authoritative. Note that setJoint(j, ...) chains
+   * bodies j+1.. from body j's current transform using the stored per-joint angles, so mixing the two in one
+   * frame overwrites simulator-set transforms of later bodies.
+   */
   setBodyTransform(i: number, m: THREE.Matrix4): void {
+    this.checkIndex('body', i, this.bodyCount);
     const b = this.bodies[i];
     m.decompose(b.position, b.quaternion, b.scale);
     b.updateMatrix();
   }
 
   getBodyTransform(i: number): THREE.Matrix4 {
+    this.checkIndex('body', i, this.bodyCount);
     return this.bodies[i].matrix.clone();
   }
 
@@ -111,8 +146,11 @@ export class Vehicle {
    * Joint j sits between body j and j+1; its pivot is the midpoint of the gap. Body j+1 is rotated
    * about that pivot by yaw (Y) then pitch (Z), and bodies j+2.. follow with their own stored joint
    * angles, so rotations accumulate front to rear. Body 0 (or any body set via setBodyTransform) is the anchor.
+   * Caveat: because it re-derives bodies j+1.. from body j and the stored angles, calling setJoint after
+   * setBodyTransform on a later body in the same frame overwrites that body's simulator-set transform.
    */
   setJoint(j: number, yaw: number, pitch = 0): void {
+    this.checkIndex('joint', j, this.bodyCount - 1);
     this.jointYaw[j] = yaw;
     this.jointPitch[j] = pitch;
     const gap = this.type.jointGap;
@@ -164,6 +202,21 @@ export class Vehicle {
   setLight(name: LightName, on: boolean, intensity?: number): void {
     const v = on ? (intensity ?? DEFAULT_LIGHT_INTENSITY) : 0;
     for (const m of this.lights.get(name) ?? []) m.emissiveIntensity = v;
+  }
+
+  /** Renders a destination onto one destination sign, or onto all of them when signId is omitted. */
+  setDestination(d: Destination, signId?: string): void {
+    if (signId === undefined) {
+      for (const s of this.destSigns.values()) s.set(d);
+      return;
+    }
+    const s = this.destSigns.get(signId);
+    if (!s) throw new Error(`unknown sign '${signId}'`);
+    s.set(d);
+  }
+
+  setFleetNumber(n: string): void {
+    for (const s of this.fleetSigns) s.set(n);
   }
 
   update(): void {

@@ -68,12 +68,21 @@ describe('Vehicle', () => {
     expect(leaf0.position.x).toBeCloseTo(x0);
   });
 
+  it('setJoint and setBodyTransform throw RangeError on out-of-range index', () => {
+    const v = make();
+    expect(() => v.setJoint(4, 0.1)).toThrow(RangeError);
+    expect(() => v.setJoint(-1, 0.1)).toThrow(RangeError);
+    expect(() => v.setBodyTransform(5, new THREE.Matrix4())).toThrow(RangeError);
+    expect(() => v.setBodyTransform(-1, new THREE.Matrix4())).toThrow(RangeError);
+  });
+
   it('door plugs out 0.06 m over the first 0.2', () => {
     const v = make();
     const leaf = v.object3d.getObjectByName('door_L3_leaf_0')!;
     const z0 = leaf.position.z, x0 = leaf.position.x;
     v.setDoor('L3', 0.2);
-    expect(Math.abs(leaf.position.z - z0)).toBeCloseTo(0.06);
+    const side = gvb15g.sections.flatMap((s) => s.doors).find((d) => d.id === 'L3')!.side === 'R' ? 1 : -1;
+    expect((leaf.position.z - z0) * side).toBeCloseTo(0.06); // outward, by sign
     expect(leaf.position.x).toBeCloseTo(x0);
   });
 

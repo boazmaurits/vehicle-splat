@@ -1,2 +1,3 @@
 export { Vehicle, createVehicle, type VehicleOptions } from './vehicle';
 export { BellowsDeformer } from './bellows';
+export { rasterizeDestination, type Destination } from './dotmatrix';
