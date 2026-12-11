@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { validateType, sectionOffsets, type VehicleType } from '../src/index';
 
 function fixture(): VehicleType {
+  let n = 0;
   const section = () => ({
     length: 10,
     runningGear: [{ kind: 'bogie' as const, x: 0 }],
-    doors: [{ id: 'd0', side: 'R' as const, x: 0, width: 1.3, height: 2, leaves: 2 as const }],
+    doors: [{ id: `d${n++}`, side: 'R' as const, x: 0, width: 1.3, height: 2, leaves: 2 as const }],
     lights: [{ name: 'headlights' as const, color: '#ffffff', position: [5, 0.8, 0] as [number, number, number], size: [0.3, 0.2] as [number, number], side: 'front' as const }],
     signs: [],
     fleetNumbers: [],
@@ -56,7 +57,27 @@ describe('validateType', () => {
   it('rejects unknown light name', () => {
     const t = fixture() as any;
     t.sections[0].lights[0].name = 'laser';
-    expect(validateType(t).ok).toBe(false);
+    expect(paths(validateType(t)).some((p) => p.includes('sections.0.lights.0'))).toBe(true);
+  });
+
+  it('rejects duplicate door ids across sections', () => {
+    const t = fixture();
+    t.sections[1].doors[0].id = t.sections[0].doors[0].id;
+    expect(paths(validateType(t))).toContain('sections.1.doors.0');
+  });
+
+  it('rejects duplicate sign ids', () => {
+    const t = fixture();
+    const sign = { id: 's', cols: 8, rows: 2, position: [5, 3, 0] as [number, number, number], size: [1, 0.2] as [number, number], side: 'front' as const };
+    t.sections[0].signs.push(sign);
+    t.sections[1].signs.push({ ...sign });
+    expect(paths(validateType(t))).toContain('sections.1.signs.0');
+  });
+
+  it('rejects running gear outside its section', () => {
+    const t = fixture();
+    t.sections[1].runningGear[0].x = 5.5;
+    expect(paths(validateType(t))).toContain('sections.1.runningGear.0');
   });
 
   it('rejects nose on a middle section', () => {

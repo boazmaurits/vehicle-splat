@@ -74,7 +74,7 @@ export const VehicleTypeSchema = z
       issue(['sections'], `section lengths + joints = ${total}, expected specs.length ${t.specs.length}`);
     }
 
-    if (t.crossSection.some(([z]) => z < 0)) issue(['crossSection'], 'crossSection points must have z >= 0');
+    if (t.crossSection.some(([zz]) => zz < 0)) issue(['crossSection'], 'crossSection points must have z >= 0');
     const maxZ = Math.max(...t.crossSection.map((p) => p[0]));
     const maxY = Math.max(...t.crossSection.map((p) => p[1]));
     if (Math.abs(2 * maxZ - t.specs.width) > EPS) {
@@ -85,8 +85,21 @@ export const VehicleTypeSchema = z
     }
 
     const last = t.sections.length - 1;
+    const doorIds = new Set<string>();
+    const signIds = new Set<string>();
     t.sections.forEach((s, i) => {
+      s.runningGear.forEach((g, k) => {
+        if (Math.abs(g.x) > s.length / 2 + 1e-9) {
+          issue(['sections', i, 'runningGear', k], `running gear at x=${g.x} is outside the section`);
+        }
+      });
+      s.signs.forEach((sg, j) => {
+        if (signIds.has(sg.id)) issue(['sections', i, 'signs', j], `duplicate sign id '${sg.id}'`);
+        signIds.add(sg.id);
+      });
       s.doors.forEach((d, j) => {
+        if (doorIds.has(d.id)) issue(['sections', i, 'doors', j], `duplicate door id '${d.id}'`);
+        doorIds.add(d.id);
         if (Math.abs(d.x) + d.width / 2 > s.length / 2 + 1e-9) {
           issue(['sections', i, 'doors', j], `door '${d.id}' extends outside the section`);
         }
@@ -95,7 +108,7 @@ export const VehicleTypeSchema = z
         issue(['sections', i, 'nose'], 'nose is only allowed on the first or last section');
       }
     });
-  });
+  }) satisfies z.ZodType<VehicleType>;
 
 export interface ValidationIssue {
   path: string;
