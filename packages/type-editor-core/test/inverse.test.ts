@@ -32,21 +32,12 @@ function expectClose(a: unknown, b: unknown, tol: number, path = '$'): void {
   expect(a, path).toEqual(b);
 }
 
-/** Guided fields within 1 mm, passthrough fields exactly. */
+/** An unedited way-B round-trip reproduces the type exactly (guided fields snap to the base). */
 function expectRoundTrip(t: VehicleType, side: SideCalib = SIDE, front: FrontCalib = FRONT) {
   const { type, warnings, ok } = draftToType(draftFromType(t, side, front, IMAGES));
   expect(warnings).toEqual([]);
   expect(ok).toBe(true);
-  expectClose(type, t, 1e-3);
-  expect(type.crossSection).toEqual(t.crossSection);
-  expect(type.sections.map((s) => s.nose)).toEqual(t.sections.map((s) => s.nose));
-  type.sections.forEach((s, i) => {
-    const b = t.sections[i];
-    expect(s.lights.filter((l) => !isDoor(l))).toEqual(b.lights.filter((l) => !isDoor(l)));
-    expect(s.signs).toEqual(b.signs);
-    expect(s.fleetNumbers).toEqual(b.fleetNumbers);
-    expect(s.lights.map((l) => l.color)).toEqual(b.lights.map((l) => l.color));
-  });
+  expect(type).toEqual(t);
   return type;
 }
 
@@ -86,6 +77,28 @@ describe('draftFromType', () => {
 
   it('round-trip works with tilted side and front images', () => {
     expectRoundTrip(gvb15g, SIDE_TILTED, FRONT_TILTED);
+  });
+
+  it('custom door lights (raised 5 cm) survive an unedited round-trip', () => {
+    const t = structuredClone(gvb15g);
+    for (const s of t.sections) for (const l of s.lights) if (isDoor(l)) l.position = [l.position[0], l.position[1] + 0.05, l.position[2]];
+    expectRoundTrip(t);
+    expectRoundTrip(t, SIDE_TILTED, FRONT_TILTED);
+  });
+
+  it('door lights are regenerated only for a section whose doors changed', () => {
+    const t = structuredClone(gvb15g);
+    for (const s of t.sections) for (const l of s.lights) if (isDoor(l)) l.position = [l.position[0], l.position[1] + 0.05, l.position[2]];
+    const d = draftFromType(t, SIDE, FRONT, IMAGES);
+    // Move door 1 (section 0) by 20 px; the other sections keep the base door lights.
+    d.side.doors[0] = { ...d.side.doors[0], u0: d.side.doors[0].u0 + 20, u1: d.side.doors[0].u1 + 20 };
+    const { type } = draftToType(d);
+    const doorLights = (i: number, x: VehicleType) => x.sections[i].lights.filter(isDoor);
+    for (const i of [1, 3, 4]) expect(doorLights(i, type)).toEqual(doorLights(i, t));
+    const moved = doorLights(0, type);
+    expect(moved).toHaveLength(2);
+    expect(moved[0].position[0]).not.toBeCloseTo(doorLights(0, t)[0].position[0], 3);
+    expect(moved[0].position[1]).toBeCloseTo(0.31 + 2.35 + 0.15, 9);
   });
 
   it('round-trip keeps non-default specs, id and name', () => {

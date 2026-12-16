@@ -88,6 +88,23 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
     secs = [{ length: L, doors: [], bogieX: [] }];
     jointGap = 0;
   }
+  // With a base, a measured value within float noise of the base value is the base value, so an
+  // unedited way-B draft reproduces its type exactly.
+  const snap = (v: number, b: number | undefined): number => (b !== undefined && Math.abs(v - b) <= SAME ? b : v);
+  const snapBase = fromLayout && !!base && base.sections.length === secs.length;
+  if (snapBase) {
+    jointGap = snap(jointGap, base!.jointGap);
+    secs = secs.map((s, i) => {
+      const b = base!.sections[i];
+      const bogieX = s.bogieX.length === b.runningGear.length ? s.bogieX.map((x, k) => snap(x, b.runningGear[k].x)) : s.bogieX;
+      return {
+        ...s,
+        length: snap(s.length, b.length),
+        bogieX,
+        ...(s.pantographX !== undefined ? { pantographX: snap(s.pantographX, b.pantograph?.x) } : {}),
+      };
+    });
+  }
   const n = secs.length;
   const last = n - 1;
   const lengths = secs.map((s) => s.length);
@@ -100,6 +117,7 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
       warn('missing-step', 'layout', `Roof line is not set on the side image; using a height of ${DEFAULT_HEIGHT} m.`);
     }
   }
+  height = snap(height, base?.specs.height);
 
   let doorsOf = (i: number): DoorDef[] => secs[i].doors;
   if (fromLayout && secs.some((s) => s.doors.length)) {
@@ -164,6 +182,17 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
       );
       doorsOf = (i) => fixed[i];
     }
+  }
+  if (snapBase) {
+    // Doors are matched to the base door with the same section, side and id.
+    const unsnapped = doorsOf;
+    const snapped = secs.map((_, i) =>
+      unsnapped(i).map((dr) => {
+        const b = base!.sections[i].doors.find((x) => x.id === dr.id && x.side === dr.side);
+        return b ? { ...dr, x: snap(dr.x, b.x), width: snap(dr.width, b.width), height: snap(dr.height, b.height) } : dr;
+      }),
+    );
+    doorsOf = (i) => snapped[i];
   }
 
   // Per-section passthrough needs matching sections.
@@ -339,8 +368,10 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
     }
   } else missingPlane('Side sign rectangle is not drawn on the side image.');
 
-  // Door lights are always regenerated from the (guided) doors.
+  // Door lights: generated from the (guided) doors. With a base, a section whose doors equal the
+  // base doors keeps the base door lights (they may be custom).
   for (let i = 0; i < n; i++) bucket('door', i).lights.push(...doorLights(doorsOf(i), F, W, colorOf('door')));
+  const regenDoorLights = secs.map((_, i) => !useBase || !sameDoors(doorsOf(i), base!.sections[i].doors));
 
   // ---- Assemble sections.
   // A touched group that produced no planes (rectangle not drawn, image not calibrated) keeps
@@ -355,9 +386,9 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
       else warn('missing-step', 'planes', `${GROUP_LABEL[k]} was edited but has nothing to measure from; the base type's planes are kept.`);
     }
   }
-  const replaced = (k: GroupKey) => k === 'door' || fromDraft.has(k);
   const sections: SectionDef[] = secs.map((s, i) => {
     const b = useBase ? base!.sections[i] : undefined;
+    const replaced = (k: GroupKey) => (k === 'door' ? regenDoorLights[i] : fromDraft.has(k));
     const draftFor = <K extends keyof Bucket>(key: K) => (k: GroupKey) => (draft.get(k)?.[i][key] ?? []) as Bucket[K];
     // A passed-through end plane keeps its offset from the end when the section length changed.
     const dLen = b ? lengths[i] - b.length : 0;
@@ -418,6 +449,16 @@ const GROUP_LABEL: Record<GroupKey, string> = {
   door: 'Door lights',
   other: 'Other planes',
 };
+
+/** Same doors (by side and id) within float noise. */
+function sameDoors(a: DoorDef[], b: DoorDef[]): boolean {
+  if (a.length !== b.length) return false;
+  const near = (p: number, q: number) => Math.abs(p - q) <= SAME;
+  return a.every((x) => {
+    const y = b.find((o) => o.id === x.id && o.side === x.side);
+    return !!y && y.leaves === x.leaves && near(x.x, y.x) && near(x.width, y.width) && near(x.height, y.height);
+  });
+}
 
 /**
  * The base outline, kept unchanged while it still passes the schema for this width and height
