@@ -20,6 +20,9 @@ export function FrontStep(props: StepProps) {
   const W = draft.known.width;
   const placing = clicks !== null;
   const outline = draft.front.outline ?? [];
+  // Clicks add outline points only while this is on: by default only for an empty outline, so a
+  // stray click cannot extend a finished outline (or one placed from an opened type).
+  const [adding, setAdding] = useState(outline.length === 0);
 
   const commit = (c: FrontCalib): boolean => {
     const err = checkFrontCalib(c);
@@ -48,7 +51,7 @@ export function FrontStep(props: StepProps) {
       setClicks(commit(toCalib(next)) ? null : []);
       return;
     }
-    if (calib && !calibOnly) dispatch({ type: 'setOutline', view: 'front', points: [...outline, p] });
+    if (calib && !calibOnly && adding) dispatch({ type: 'setOutline', view: 'front', points: [...outline, p] });
   };
 
   const onMove = (id: string, p: Px, vertex?: number) => {
@@ -104,8 +107,8 @@ export function FrontStep(props: StepProps) {
     ? undefined
     : placing
       ? `Click the ${CLICKS[clicks.length]} (${clicks.length + 1}/4)`
-      : calibOnly
-        ? 'Drag a point to adjust it.'
+      : calibOnly || !adding
+        ? 'Drag a point to adjust it. Wheel zooms, drag pans.'
         : `Click the outline: one half, bottom centre up to roof centre (${outline.length}/${MIN_OUTLINE_POINTS}+). Drag a point to move it.`;
 
   return (
@@ -116,7 +119,7 @@ export function FrontStep(props: StepProps) {
           {calibOnly && <p className="ed-note">Opened type: after these calibration clicks every guide is placed from the type and the editor opens Check.</p>}
           <ImageUpload view="front" draft={draft} dispatch={dispatch} onLoaded={() => setClicks([])} />
           {imgError && <div className="ed-error">{imgError}</div>}
-          <NumberField label="Known width" value={W} onCommit={(v) => dispatch({ type: 'setKnown', known: { width: v } })} />
+          {!calibOnly && <NumberField label="Known width" value={W} onCommit={(v) => dispatch({ type: 'setKnown', known: { width: v } })} />}
           {placing ? (
             <div className="ed-field">
               <ol className="ed-clicks">
@@ -137,8 +140,18 @@ export function FrontStep(props: StepProps) {
                 centre, at least {MIN_OUTLINE_POINTS} points. It is mirrored automatically.
               </p>
               <div className="seg">
+                <button className={adding ? '' : 'off'} onClick={() => setAdding((a) => !a)}>{adding ? 'Adding points: on' : 'Add points'}</button>
                 <button className="off" disabled={!outline.length} onClick={() => dispatch({ type: 'setOutline', view: 'front', points: outline.slice(0, -1) })}>Undo point</button>
-                <button className="off" disabled={!outline.length} onClick={() => dispatch({ type: 'setOutline', view: 'front', points: undefined })}>Clear outline</button>
+                <button
+                  className="off"
+                  disabled={!outline.length}
+                  onClick={() => {
+                    dispatch({ type: 'setOutline', view: 'front', points: undefined });
+                    setAdding(true);
+                  }}
+                >
+                  Clear outline
+                </button>
               </div>
               {roof !== undefined && (
                 <div className="ed-readout">
@@ -153,7 +166,7 @@ export function FrontStep(props: StepProps) {
         </>
       }
     >
-      <ImageCanvas image={img} guides={guides} mode={placing || (calib && !calibOnly) ? 'place' : 'pan'} onPlace={onPlace} onMove={onMove} hint={hint} />
+      <ImageCanvas image={img} guides={guides} mode={placing || (calib && !calibOnly && adding) ? 'place' : 'pan'} onPlace={onPlace} onMove={onMove} hint={hint} />
     </StepLayout>
   );
 }

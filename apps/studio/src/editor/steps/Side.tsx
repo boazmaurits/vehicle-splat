@@ -121,7 +121,7 @@ export function SideStep(props: StepProps) {
           {calibOnly && <p className="ed-note">Opened type: only the calibration clicks are needed here, then the front image.</p>}
           <ImageUpload view="side" draft={draft} dispatch={dispatch} onLoaded={() => setClicks([])} />
           {imgError && <div className="ed-error">{imgError}</div>}
-          <NumberField label="Known length" value={L} onCommit={(v) => dispatch({ type: 'setKnown', known: { length: v } })} />
+          {!calibOnly && <NumberField label="Known length" value={L} onCommit={(v) => dispatch({ type: 'setKnown', known: { length: v } })} />}
           {s !== undefined && (
             <div className="ed-readout">
               <div>Scale: {(s * 1000).toFixed(2)} mm/px</div>
