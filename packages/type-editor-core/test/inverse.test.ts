@@ -2,7 +2,9 @@ import { gvb15g, validateType, type LightDef, type NoseDef, type VehicleType } f
 import { describe, expect, it } from 'vitest';
 import type { FrontCalib, SideCalib } from '../src/draft';
 import { draftToType } from '../src/derive';
-import { draftFromType } from '../src/inverse';
+import { draftFromType, rearGuidesFromType } from '../src/inverse';
+import { endFrame } from '../src/calibrate';
+import { rearMirrorsFront } from '../src/planes';
 
 const SIDE: SideCalib = { front: [52, 966], rear: [2530, 966], rail: [[400, 966], [2100, 966]] };
 const SIDE_FLIPPED: SideCalib = { front: [2530, 966], rear: [52, 966], rail: [[400, 966], [2100, 966]] };
@@ -117,7 +119,8 @@ describe('draftFromType', () => {
     expect(d.frontCalib).toEqual(FRONT);
     expect(d.images).toEqual(IMAGES);
     expect(d.touched).toEqual({ outline: false, nose: false, planes: [] });
-    expect(d.rearSameAsFront).toBe(true);
+    // gvb15g's tail/brake lights are not mirrors of its headlights/indicators.
+    expect(d.rearSameAsFront).toBe(false);
     expect(d.side.shownSide).toBe('R');
     expect(d.side.mirrorSides).toBe(true);
     expect(d.side.rearNoseSameAsFront).toBe(true);
@@ -246,5 +249,82 @@ describe('draftFromType', () => {
     t.sections[0].doors[0].x += 1e-9;
     t.sections[1].doors[0].width += 1e-9;
     expect(draftFromType(t, SIDE, FRONT, IMAGES).side.mirrorSides).toBe(true);
+  });
+});
+
+const REAR: FrontCalib = { left: [300, 1100], right: [1500, 1100], rail: [[300, 1100], [1500, 1100]] };
+const rearOf = (t: VehicleType) => {
+  const s = t.sections[t.sections.length - 1];
+  return { lights: s.lights.filter((l) => l.side === 'rear'), signs: s.signs.filter((g) => g.side === 'rear'), fleet: s.fleetNumbers.filter((p) => p.side === 'rear') };
+};
+
+/** gvb15g with the rear end an exact mirror of the front end (as the editor writes it with rearSameAsFront). */
+function mirrored(): VehicleType {
+  const t = structuredClone(gvb15g);
+  const f = t.sections[0];
+  const r = t.sections[4];
+  const xL = -r.length / 2;
+  const fl = (name: string) => f.lights.filter((l) => l.name === name);
+  r.lights = [
+    ...fl('headlights').map((l) => ({ ...l, name: 'tail' as const, color: '#ff1a1a', position: [xL, l.position[1], l.position[2]] as [number, number, number], side: 'rear' as const })),
+    ...[...fl('indicatorL'), ...fl('indicatorR')].map((l) => ({ ...l, name: 'brake' as const, color: '#ff0000', position: [xL, l.position[1], l.position[2]] as [number, number, number], side: 'rear' as const })),
+    ...r.lights.filter(isDoor),
+  ];
+  const fs = f.signs[0];
+  r.signs = [{ ...fs, id: 'rear', position: [xL, fs.position[1], -fs.position[2]], side: 'rear' }];
+  const ff = f.fleetNumbers[0];
+  r.fleetNumbers = [{ ...ff, position: [xL, ff.position[1], -ff.position[2]], side: 'rear' }];
+  expect(validateType(t).ok).toBe(true);
+  return t;
+}
+
+describe('way B: rear planes', () => {
+  it('rearMirrorsFront: false for gvb15g, true for an exact mirror', () => {
+    expect(rearMirrorsFront(gvb15g)).toBe(false);
+    expect(rearMirrorsFront(mirrored())).toBe(true);
+    const t = mirrored();
+    t.sections[4].signs[0].position[0] += 0.1; // inset like gvb15g's rear sign
+    expect(rearMirrorsFront(t)).toBe(false);
+    const t2 = mirrored();
+    t2.sections[4].lights = t2.sections[4].lights.filter((l) => l.name !== 'tail');
+    expect(rearMirrorsFront(t2)).toBe(false);
+  });
+
+  it('touching the headlight and sign on gvb15g leaves the rear lights and rear sign as in the base', () => {
+    const d = draftFromType(gvb15g, SIDE, FRONT, IMAGES);
+    expect(d.rearSameAsFront).toBe(false);
+    d.touched.planes = ['headlight', 'sign'];
+    const { type, ok } = draftToType(d);
+    expect(ok).toBe(true);
+    expect(rearOf(type)).toEqual(rearOf(gvb15g));
+    // The front headlights did come from the draft (x snaps to the section end).
+    expect(type.sections[0].lights.find((l) => l.name === 'headlights')!.position[0]).toBeCloseTo(gvb15g.sections[0].length / 2, 9);
+  });
+
+  it('a mirrored type keeps rearSameAsFront and round-trips exactly', () => {
+    const t = mirrored();
+    const d = draftFromType(t, SIDE, FRONT, IMAGES);
+    expect(d.rearSameAsFront).toBe(true);
+    expectRoundTrip(t);
+  });
+
+  it('with a rear calibration, the rear guides are placed from the rear planes', () => {
+    const d = draftFromType(gvb15g, SIDE, FRONT, IMAGES, undefined, REAR);
+    expect(d.rearCalib).toEqual(REAR);
+    expect(d.rear).toEqual(rearGuidesFromType(gvb15g, REAR));
+    const rf = endFrame(REAR, 2.4, 'rear');
+    const tail = rf.toVehicle(d.rear.headlight![0]);
+    const tail2 = rf.toVehicle(d.rear.headlight![1]);
+    expect(Math.abs(tail2.y - tail.y)).toBeCloseTo(0.12, 9);
+    expect((tail.y + tail2.y) / 2).toBeCloseTo(0.9, 9);
+    expect(d.rear.sign).toMatchObject({ cols: 112, rows: 16 });
+    // Unedited, it still round-trips exactly; re-measured from the rear guides, y/z/size come back.
+    expect(draftToType(d).type).toEqual(gvb15g);
+    d.touched.planes = ['rear:headlight', 'rear:indicator', 'rear:sign', 'rear:fleet'];
+    const r = rearOf(draftToType(d).type);
+    const yzs = (ps: { position: number[]; size: number[] }[]) => ps.map((p) => [p.position[1], Math.abs(p.position[2]), ...p.size]);
+    expectClose(yzs(r.lights), yzs(rearOf(gvb15g).lights), 1e-6);
+    expectClose(yzs(r.signs), yzs(rearOf(gvb15g).signs), 1e-6);
+    expectClose(yzs(r.fleet), yzs(rearOf(gvb15g).fleet), 1e-6);
   });
 });

@@ -1,4 +1,4 @@
-import type { DoorDef, LightDef, PlaneDef, SignDef, Vec3 } from '@vs/vehicle-type';
+import type { DoorDef, LightDef, PlaneDef, SignDef, Vec3, VehicleType } from '@vs/vehicle-type';
 import type { EndFrame, SideFrame } from './calibrate';
 import type { Rect } from './draft';
 
@@ -114,4 +114,60 @@ export function assemble<T>(
   }
   for (const k of order) if (replaced(k) && !emitted.has(k)) out.push(...draftFor(k));
   return out;
+}
+
+/** Tolerance (m) for "the rear plane mirrors the front plane". */
+const MIRROR_EPS = 1e-6;
+
+/**
+ * Would deriving with rearSameAsFront reproduce the type's rear planes from its front planes?
+ * That is: tail = the headlights' y, |z| and size; brake = the indicators'; the rear sign and
+ * fleet number at -z with the front y and size; all rear planes at the rear end of the last
+ * section, and a rear group present exactly when its front group is. Way B uses this to decide
+ * whether editing a front rectangle may also rewrite the rear.
+ */
+export function rearMirrorsFront(type: VehicleType): boolean {
+  const secs = type.sections;
+  const last = secs.length - 1;
+  const xL = -secs[last].length / 2;
+  const near = (a: number, b: number) => Math.abs(a - b) <= MIRROR_EPS;
+  const all = <T extends PlaneDef>(f: (s: VehicleType['sections'][number]) => T[]) =>
+    secs.flatMap((s, i) => f(s).map((p) => ({ p, i })));
+  const lights = all((s) => s.lights);
+  /** The rear items of a group equal `want`, as a multiset, all in the last section. */
+  const matches = (rear: { p: PlaneDef; i: number }[], want: { y: number; z: number; w: number; h: number }[]) => {
+    if (rear.length !== want.length || rear.some((r) => r.i !== last)) return false;
+    const left = [...want];
+    return rear.every(({ p }) => {
+      const k = left.findIndex(
+        (q) => near(p.position[0], xL) && near(p.position[1], q.y) && near(p.position[2], q.z) && near(p.size[0], q.w) && near(p.size[1], q.h),
+      );
+      if (k < 0) return false;
+      left.splice(k, 1);
+      return true;
+    });
+  };
+  // Lamps: derive draws one mirrored pair from the representative (z >= 0 first) front lamp.
+  const lampPair = (front: { p: PlaneDef }[]) => {
+    if (!front.length) return [];
+    const r = (front.find((x) => x.p.position[2] >= 0) ?? front[0]).p;
+    return [-1, 1].map((k) => ({ y: r.position[1], z: k * Math.abs(r.position[2]), w: r.size[0], h: r.size[1] }));
+  };
+  const head = lights.filter((x) => x.p.side === 'front' && x.p.name === 'headlights');
+  const tail = lights.filter((x) => x.p.side === 'rear' && x.p.name === 'tail');
+  const indR = lights.filter((x) => x.p.side === 'front' && x.p.name === 'indicatorR');
+  const ind = indR.length ? indR : lights.filter((x) => x.p.side === 'front' && x.p.name === 'indicatorL');
+  const brake = lights.filter((x) => x.p.side === 'rear' && x.p.name === 'brake');
+  // Single planes: derive puts the rear one at -z of the first front one.
+  const single = (front: { p: PlaneDef }[]) =>
+    front.length ? [{ y: front[0].p.position[1], z: -front[0].p.position[2], w: front[0].p.size[0], h: front[0].p.size[1] }] : [];
+  const signs = all((s) => s.signs);
+  const fleet = all((s) => s.fleetNumbers);
+  const bySide = <T extends { p: PlaneDef }>(xs: T[], side: PlaneDef['side']) => xs.filter((x) => x.p.side === side);
+  return (
+    matches(tail, lampPair(head)) &&
+    matches(brake, lampPair(ind)) &&
+    matches(bySide(signs, 'rear'), single(bySide(signs, 'front'))) &&
+    matches(bySide(fleet, 'rear'), single(bySide(fleet, 'front')))
+  );
 }

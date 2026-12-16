@@ -11,8 +11,10 @@ import {
   FRONT_SIGN_SIZE,
   SIDE_SIGN_SIZE,
   endFrame,
+  rearGuidesFromType,
   sideFrame,
   type EndGroup,
+  type EndGuides,
   type FrontCalib,
   type ImageRef,
   type Px,
@@ -90,7 +92,9 @@ export function editorReducer(d: TypeDraft, a: EditorAction): TypeDraft {
       return { ...d, images: withOpt(d.images, a.view, a.image) };
     case 'setCalib': {
       const key = a.view === 'side' ? 'sideCalib' : a.view === 'front' ? 'frontCalib' : 'rearCalib';
-      return withOpt(d, key, a.calib as never);
+      const next = withOpt(d, key, a.calib as never);
+      if (a.view === 'rear') return next.base && next.rearCalib ? placeRearFromBase(next) : next;
+      return next;
     }
     case 'setKnown': {
       const k = { ...d.known };
@@ -172,6 +176,20 @@ export function editorReducer(d: TypeDraft, a: EditorAction): TypeDraft {
       return sign ? { ...d, [view]: { ...d[view], sign: { ...sign, cols: a.cols, rows: a.rows } } } : d;
     }
   }
+}
+
+const END_GROUPS: EndGroup[] = ['headlight', 'indicator', 'sign', 'fleet'];
+
+/**
+ * Way B with a rear calibration: the untouched rear rectangles are placed from the base type's
+ * rear planes (so Planes and Check show them where the type has them); a touched rectangle keeps
+ * its pixels.
+ */
+function placeRearFromBase(d: TypeDraft): TypeDraft {
+  const placed = rearGuidesFromType(d.base!, d.rearCalib!);
+  let rear: EndGuides = { ...d.rear };
+  for (const g of END_GROUPS) if (!d.touched.planes.includes(`rear:${g}`)) rear = withOpt(rear, g, placed[g] as never);
+  return { ...d, rear };
 }
 
 /** Minimum distance (natural px, along the rail) between the two end or extreme clicks. */

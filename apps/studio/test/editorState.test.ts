@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { presets } from '@vs/vehicle-type';
-import { deriveLayout, draftFromType, endFrame, newDraft, sideFrame, type SideCalib, type TypeDraft } from '@vs/type-editor-core';
+import { deriveLayout, draftFromType, draftToType, endFrame, newDraft, rearGuidesFromType, sideFrame, type FrontCalib, type SideCalib, type TypeDraft } from '@vs/type-editor-core';
 import { checkFrontCalib, checkSideCalib, editorReducer, endRotatedToRaw, sideRotatedToRaw } from '../src/editor/editorState';
 
 const SIDE: SideCalib = { front: [52, 966], rear: [2530, 966], rail: [[400, 966], [2100, 966]] };
@@ -198,5 +198,35 @@ describe('editorReducer: nose and planes options', () => {
     expect(s.side.sideSign).toMatchObject({ cols: 50, rows: 8 });
     const r = editorReducer(editorReducer(d, { type: 'setRect', key: 'rear:sign', rect: [[1, 1], [9, 4]] }), { type: 'setSignSize', key: 'rear:sign', cols: 64, rows: 12 });
     expect(r.rear.sign).toMatchObject({ cols: 64, rows: 12 });
+  });
+});
+
+describe('editorReducer: way-B rear image', () => {
+  const FRONT_C = { left: [958, 1197], right: [1762, 1197], rail: [[958, 1514], [1762, 1514]] } as FrontCalib;
+  const REAR_C = { left: [300, 1100], right: [1500, 1100], rail: [[300, 1100], [1500, 1100]] } as FrontCalib;
+  const gvb = presets.find((p) => p.id === 'gvb-15g')!;
+
+  it('a rear calibration places the untouched rear rectangles from the base; touched ones keep their pixels', () => {
+    const d0 = draftFromType(gvb, SIDE, FRONT_C, {});
+    expect(d0.rearSameAsFront).toBe(false);
+    expect(d0.rear).toEqual({});
+    const mine: [[number, number], [number, number]] = [[10, 10], [40, 30]];
+    const d1 = editorReducer(d0, { type: 'setRect', key: 'rear:headlight', rect: mine });
+    const d = editorReducer(d1, { type: 'setCalib', view: 'rear', calib: REAR_C });
+    const placed = rearGuidesFromType(gvb, REAR_C);
+    expect(d.rearCalib).toEqual(REAR_C);
+    expect(d.rear.headlight).toEqual(mine);
+    expect(d.rear.indicator).toEqual(placed.indicator);
+    expect(d.rear.sign).toEqual(placed.sign);
+    expect(d.rear.fleet).toEqual(placed.fleet);
+    // Untouched rear groups still pass through exactly.
+    const t = draftToType({ ...d, touched: { ...d.touched, planes: [] } }).type;
+    expect(t).toEqual(gvb);
+  });
+
+  it('a rear calibration without a base changes only the calibration', () => {
+    const d0 = newDraft('t', 'T');
+    const d = editorReducer(d0, { type: 'setCalib', view: 'rear', calib: REAR_C });
+    expect(d.rear).toEqual({});
   });
 });

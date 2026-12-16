@@ -1,7 +1,9 @@
 import { sectionOffsets, type LightDef, type NoseDef, type PlaneDef, type VehicleType } from '@vs/vehicle-type';
+import type { EndFrame } from './calibrate';
 import { endFrame, sideFrame } from './calibrate';
 import { DEFAULT_NOSE_WIDTH_SCALE_TIP, DOUBLE_DOOR_MIN } from './defaults';
-import { newDraft, type DoorGuide, type FrontCalib, type Px, type Rect, type SideCalib, type TypeDraft } from './draft';
+import { newDraft, type DoorGuide, type EndGuides, type FrontCalib, type Px, type Rect, type SideCalib, type TypeDraft } from './draft';
+import { rearMirrorsFront } from './planes';
 
 /** Doors closer than this (m) count as mirror twins. */
 const TWIN_EPS = 1e-6;
@@ -18,6 +20,11 @@ const TWIN_EPS = 1e-6;
  *
  * Doors are placed for the shown side (by default a side that has doors, 'R' first). When the
  * sides are not mirror images, `draftToType` passes the other side's doors through from the base.
+ *
+ * `rearSameAsFront` is set only when the type's rear planes mirror its front planes
+ * (`rearMirrorsFront`); otherwise editing a front rectangle would silently rewrite the rear. When
+ * it is off, the rear guides are placed from the rear planes if a rear calibration is given, and
+ * the untouched rear groups pass through from the base either way.
  */
 export function draftFromType(
   type: VehicleType,
@@ -25,6 +32,7 @@ export function draftFromType(
   frontCalib: FrontCalib,
   images: TypeDraft['images'],
   shownSideArg?: 'L' | 'R',
+  rearCalib?: FrontCalib,
 ): TypeDraft {
   const { length: L, width: W, floorHeight: F, height: H } = type.specs;
   const sf = sideFrame(sideCalib, L);
@@ -74,21 +82,7 @@ export function draftFromType(
   const rearNose = secs[last].nose;
   const tip = frontNose?.stations.find((st) => st.t === 1) ?? frontNose?.stations[frontNose.stations.length - 1];
 
-  // Front-image rectangles from the front-end planes (one of each mirrored pair).
-  const endRectOf = (p: PlaneDef | undefined): Rect | undefined =>
-    p && [
-      ff.toPx(p.position[2] - p.size[0] / 2, p.position[1] - p.size[1] / 2),
-      ff.toPx(p.position[2] + p.size[0] / 2, p.position[1] + p.size[1] / 2),
-    ];
-  const lights = secs.flatMap((s) => s.lights);
-  const frontLight = (name: LightDef['name']) => {
-    const ls = lights.filter((l) => l.name === name && l.side === 'front');
-    return ls.find((l) => l.position[2] >= 0) ?? ls[0];
-  };
-  const head = frontLight('headlights');
-  const ind = frontLight('indicatorR') ?? frontLight('indicatorL');
-  const frontSign = secs.flatMap((s) => s.signs).find((s) => s.side === 'front');
-  const frontFleet = secs.flatMap((s) => s.fleetNumbers).find((p) => p.side === 'front');
+  const rearSame = rearMirrorsFront(type);
 
   // Side sign on the shown side, in vehicle x.
   const si = secs.findIndex((s) => s.signs.some((g) => g.side === shownSide));
@@ -130,14 +124,44 @@ export function draftFromType(
     },
     front: {
       outline: type.crossSection.map(([z, y]) => ff.toPx(z, y)),
-      ...(head ? { headlight: endRectOf(head) } : {}),
-      ...(ind ? { indicator: endRectOf(ind) } : {}),
-      ...(frontSign ? { sign: { rect: endRectOf(frontSign)!, cols: frontSign.cols, rows: frontSign.rows } } : {}),
-      ...(frontFleet ? { fleet: endRectOf(frontFleet) } : {}),
+      ...endGuidesFromType(type, ff, 'front'),
     },
-    rear: {},
-    rearSameAsFront: true,
+    ...(rearCalib ? { rearCalib } : {}),
+    rear: rearCalib && !rearSame ? rearGuidesFromType(type, rearCalib) : {},
+    rearSameAsFront: rearSame,
     base: structuredClone(type),
     touched: { outline: false, nose: false, planes: [] },
   };
+}
+
+/**
+ * End-image rectangles from a type's end planes (one of each mirrored lamp pair): the front
+ * image's headlight/indicator/sign/fleet, or the rear image's tail/brake/rear sign/fleet.
+ */
+function endGuidesFromType(type: VehicleType, f: EndFrame, end: 'front' | 'rear'): EndGuides {
+  const secs = type.sections;
+  const rectOf = (p: PlaneDef): Rect => [
+    f.toPx(p.position[2] - p.size[0] / 2, p.position[1] - p.size[1] / 2),
+    f.toPx(p.position[2] + p.size[0] / 2, p.position[1] + p.size[1] / 2),
+  ];
+  const lights = secs.flatMap((s) => s.lights);
+  const light = (name: LightDef['name']) => {
+    const ls = lights.filter((l) => l.name === name && l.side === end);
+    return ls.find((l) => l.position[2] >= 0) ?? ls[0];
+  };
+  const head = end === 'front' ? light('headlights') : light('tail');
+  const ind = end === 'front' ? (light('indicatorR') ?? light('indicatorL')) : light('brake');
+  const sign = secs.flatMap((s) => s.signs).find((s) => s.side === end);
+  const fleet = secs.flatMap((s) => s.fleetNumbers).find((p) => p.side === end);
+  return {
+    ...(head ? { headlight: rectOf(head) } : {}),
+    ...(ind ? { indicator: rectOf(ind) } : {}),
+    ...(sign ? { sign: { rect: rectOf(sign), cols: sign.cols, rows: sign.rows } } : {}),
+    ...(fleet ? { fleet: rectOf(fleet) } : {}),
+  };
+}
+
+/** Rear-image rectangles placed from a type's rear planes (vehicle right on the image's right). */
+export function rearGuidesFromType(type: VehicleType, rearCalib: FrontCalib): EndGuides {
+  return endGuidesFromType(type, endFrame(rearCalib, type.specs.width, 'rear'), 'rear');
 }
