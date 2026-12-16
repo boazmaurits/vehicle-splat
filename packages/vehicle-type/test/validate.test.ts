@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateType, sectionOffsets, type VehicleType } from '../src/index';
+import { validateType, sectionOffsets, gvb15g, type VehicleType } from '../src/index';
 
 function fixture(): VehicleType {
   let n = 0;
@@ -140,5 +140,33 @@ describe('sectionOffsets', () => {
     const L = t.specs.length;
     expect(o[0] + t.sections[0].length / 2).toBeCloseTo(L / 2);
     expect(o[o.length - 1] - t.sections[1].length / 2).toBeCloseTo(-L / 2);
+  });
+
+  describe('door vs nose taper', () => {
+    const nose = { length: 3, stations: [{ t: 0, widthScale: 1, heightScale: 1 }, { t: 1, widthScale: 0.8, heightScale: 0.8 }] };
+    // section length 10: nose region is x > 2 (front) or x < -2 (rear)
+    const withNose = (i: number, x: number) => {
+      const t = fixture();
+      t.sections[i].nose = nose;
+      t.sections[i].doors[0].x = x;
+      return t;
+    };
+
+    it('rejects a door overlapping the nose taper', () => {
+      const r = validateType(withNose(0, 2.5));
+      expect(paths(r)).toContain('sections.0.doors.0');
+      expect(!r.ok && r.issues.find((i) => i.path === 'sections.0.doors.0')!.message).toContain('nose');
+      expect(paths(validateType(withNose(1, -2.5)))).toContain('sections.1.doors.0');
+    });
+
+    it('accepts a door clear of the nose, or on the non-nose end', () => {
+      expect(validateType(withNose(0, 1.3)).ok).toBe(true); // 1.3 + 0.65 = 1.95 < 2
+      expect(validateType(withNose(0, -2.5)).ok).toBe(true); // rear of section 0 is not the nose
+      expect(validateType(withNose(1, 2.5)).ok).toBe(true); // front of the last section is not the nose
+    });
+  });
+
+  it('gvb15g still validates', () => {
+    expect(validateType(gvb15g).ok).toBe(true);
   });
 });

@@ -6,6 +6,13 @@ import { addParts } from './parts';
 
 /** Root Group `vehicle` following the naming contract: flat `body_i` siblings plus `bellows_j` between them. */
 export function buildRig(type: VehicleType): THREE.Group {
+  return buildRigWithReport(type).root;
+}
+
+/** Like `buildRig`, plus warnings about planes that found no shell surface and kept their authored position. */
+export function buildRigWithReport(type: VehicleType): { root: THREE.Group; warnings: string[] } {
+  const warnings: string[] = [];
+  const warn = (msg: string) => warnings.push(msg);
   const root = new THREE.Group();
   root.name = 'vehicle';
   root.userData = { typeId: type.id, schemaVersion: 1 };
@@ -13,7 +20,7 @@ export function buildRig(type: VehicleType): THREE.Group {
   const counters = { light: new Map<string, number>(), fleet: 0 };
   type.sections.forEach((_, i) => {
     const body = buildBody(type, i);
-    addParts(type, i, body, counters);
+    addParts(type, i, body, counters, warn);
     root.add(body);
   });
 
@@ -23,5 +30,5 @@ export function buildRig(type: VehicleType): THREE.Group {
     bellows.name = `bellows_${j}`;
     root.add(bellows);
   }
-  return root;
+  return { root, warnings };
 }

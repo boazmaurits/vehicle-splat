@@ -37,9 +37,9 @@ const PROBE_DISTANCE = 10;
  * Plane mesh facing outward along its side normal, projected onto the shell: the authored position only fixes the
  * in-plane coordinates; along the normal the plane is moved to the outermost shell hit of its centre and corners
  * (raycast from outside towards -n) and then pushed `offset` further out. If no ray hits the shell the authored
- * position is kept (the rig tests flag such planes as off the shell).
+ * position is kept and `warn` is called with the plane's node name.
  */
-function planeMesh(def: PlaneDef, material: THREE.Material, offset: number, shell: THREE.Mesh): THREE.Mesh {
+function planeMesh(def: PlaneDef, name: string, material: THREE.Material, offset: number, shell: THREE.Mesh, warn: (msg: string) => void): THREE.Mesh {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(def.size[0], def.size[1]), material);
   const n = planeNormal(def.side);
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
@@ -54,6 +54,7 @@ function planeMesh(def: PlaneDef, material: THREE.Material, offset: number, shel
     const hit = ray.intersectObject(shell, false)[0];
     if (hit) outermost = Math.max(outermost, PROBE_DISTANCE - hit.distance);
   }
+  if (!Number.isFinite(outermost)) warn(`${name}: kept authored position, no shell surface found`);
   mesh.position.copy(p).addScaledVector(n, (Number.isFinite(outermost) ? outermost : 0) + offset);
   return mesh;
 }
@@ -192,7 +193,7 @@ function buildPantograph(type: VehicleType, x: number): THREE.Group {
 }
 
 /** Adds doors, running gear, pantograph, lights, signs, fleet planes and interior to `body` (section-local coordinates). */
-export function addParts(type: VehicleType, i: number, body: THREE.Group, counters: PartCounters): void {
+export function addParts(type: VehicleType, i: number, body: THREE.Group, counters: PartCounters, warn: (msg: string) => void = () => {}): void {
   const section = type.sections[i];
   // Raycast probe in body-local coordinates (identity transform), double-sided so either winding is hit.
   const shell = body.getObjectByName(`shell_${i}`) as THREE.Mesh;
@@ -220,25 +221,28 @@ export function addParts(type: VehicleType, i: number, body: THREE.Group, counte
     if (l.name === 'signBacklight') continue;
     const color = new THREE.Color(l.color);
     const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0 });
-    const mesh = planeMesh(l, mat, LIGHT_OFFSET, probe);
     const k = counters.light.get(l.name) ?? 0;
     counters.light.set(l.name, k + 1);
-    mesh.name = `light_${l.name}_${k}`;
+    const name = `light_${l.name}_${k}`;
+    const mesh = planeMesh(l, name, mat, LIGHT_OFFSET, probe, warn);
+    mesh.name = name;
     mesh.userData.light = l.name;
     body.add(mesh);
   }
 
   const blackSign = () => new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   for (const s of section.signs) {
-    const mesh = planeMesh(s, blackSign(), SIGN_OFFSET, probe);
-    mesh.name = `sign_${s.id}`;
+    const name = `sign_${s.id}`;
+    const mesh = planeMesh(s, name, blackSign(), SIGN_OFFSET, probe, warn);
+    mesh.name = name;
     mesh.userData.sign = { id: s.id, kind: 'destination' };
     body.add(mesh);
   }
   for (const f of section.fleetNumbers) {
     const k = counters.fleet++;
-    const mesh = planeMesh(f, blackSign(), SIGN_OFFSET, probe);
-    mesh.name = `fleet_${k}`;
+    const name = `fleet_${k}`;
+    const mesh = planeMesh(f, name, blackSign(), SIGN_OFFSET, probe, warn);
+    mesh.name = name;
     mesh.userData.sign = { id: `fleet_${k}`, kind: 'fleet' };
     body.add(mesh);
   }

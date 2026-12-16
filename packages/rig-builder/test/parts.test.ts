@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { gvb15g, sectionOffsets } from '@vs/vehicle-type';
 import { contractNames } from './names';
-import { buildRig, buildBellowsGeometry, vehicleJson } from '../src';
+import { buildRig, buildRigWithReport, buildBellowsGeometry, vehicleJson } from '../src';
 
 describe('buildRig', () => {
   const rig = buildRig(gvb15g);
@@ -292,5 +292,19 @@ describe('light, sign and fleet planes', () => {
       }
     }
     expect(overlaps).toEqual([]);
+  });
+
+  it('buildRigWithReport warns when a plane misses the shell', () => {
+    const t = structuredClone(gvb15g);
+    const sign = t.sections[0].signs.find((x) => x.id === 'front')!;
+    sign.position = [sign.position[0], sign.position[1] + 5, sign.position[2]]; // 5 m above the roof: rays miss
+    const { warnings } = buildRigWithReport(t);
+    expect(warnings.some((w) => w.includes('sign_front') && w.includes('no shell surface'))).toBe(true);
+  });
+
+  it('buildRigWithReport has no warnings for gvb15g', () => {
+    const { root, warnings } = buildRigWithReport(gvb15g);
+    expect(warnings).toEqual([]);
+    expect(root.name).toBe('vehicle');
   });
 });

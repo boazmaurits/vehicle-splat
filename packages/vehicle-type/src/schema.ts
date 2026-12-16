@@ -116,6 +116,14 @@ export const VehicleTypeSchema = z
         if (Math.abs(d.x) + d.width / 2 > s.length / 2 + 1e-9) {
           issue(['sections', i, 'doors', j], `door '${d.id}' extends outside the section`);
         }
+        if (s.nose) {
+          // nose is at the front of section 0 (also for a single-section vehicle), else at the rear of the last section
+          const front = i === 0;
+          const edge = front ? d.x + d.width / 2 : -(d.x - d.width / 2);
+          if (edge > s.length / 2 - s.nose.length + 1e-9) {
+            issue(['sections', i, 'doors', j], `door '${d.id}' overlaps the nose taper`);
+          }
+        }
       });
       if (s.nose && i !== 0 && i !== last) {
         issue(['sections', i, 'nose'], 'nose is only allowed on the first or last section');
