@@ -8,6 +8,9 @@
       "path": "packages/rig-builder"
     },
     {
+      "path": "packages/type-editor-core"
+    },
+    {
       "path": "packages/vehicle-loader"
     },
     {
