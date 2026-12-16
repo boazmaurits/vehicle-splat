@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest';
+import { presets } from '@vs/vehicle-type';
+import { deriveLayout, draftFromType, endFrame, newDraft, sideFrame, type SideCalib, type TypeDraft } from '@vs/type-editor-core';
+import { checkFrontCalib, checkSideCalib, editorReducer, endRotatedToRaw, sideRotatedToRaw } from '../src/editor/editorState';
+
+const SIDE: SideCalib = { front: [52, 966], rear: [2530, 966], rail: [[400, 966], [2100, 966]] };
+const SIDE_TILTED: SideCalib = { front: [52, 940], rear: [2530, 1030], rail: [[400, 966], [2100, 1028]] };
+
+function calibrated(): TypeDraft {
+  return editorReducer(newDraft('t', 'T'), { type: 'setCalib', view: 'side', calib: SIDE });
+}
+
+describe('editorReducer', () => {
+  it('addDoor then toggleLeaves overrides leaves', () => {
+    // 75 px at 30/2478 m/px = 0.91 m: a single door by width.
+    let d = editorReducer(calibrated(), { type: 'addDoor', u0: 265, u1: 340 });
+    expect(d.side.doors).toEqual([{ u0: 265, u1: 340 }]);
+    expect(deriveLayout(d).layout.sections[0].doors[0].leaves).toBe(1);
+    d = editorReducer(d, { type: 'toggleLeaves', index: 0 });
+    expect(d.side.doors[0].leavesOverride).toBe(2);
+    expect(deriveLayout(d).layout.sections[0].doors[0].leaves).toBe(2);
+    // Toggling again returns to the width rule.
+    d = editorReducer(d, { type: 'toggleLeaves', index: 0 });
+    expect(d.side.doors[0].leavesOverride).toBeUndefined();
+    expect(deriveLayout(d).layout.sections[0].doors[0].leaves).toBe(1);
+  });
+
+  it('toggleLeaves on a wide door overrides to single', () => {
+    let d = editorReducer(calibrated(), { type: 'addDoor', u0: 925, u1: 1047 });
+    d = editorReducer(d, { type: 'toggleLeaves', index: 0 });
+    expect(d.side.doors[0].leavesOverride).toBe(1);
+  });
+
+  it('setOutline marks touched.outline', () => {
+    const d0 = newDraft('t', 'T');
+    const pts: [number, number][] = [[10, 20], [30, 40]];
+    const d = editorReducer(d0, { type: 'setOutline', view: 'front', points: pts });
+    expect(d.front.outline).toEqual(pts);
+    expect(d.touched.outline).toBe(true);
+    expect(d0.touched.outline).toBe(false);
+  });
+
+  it('setNose marks touched.nose and setRect records the plane group', () => {
+    let d = editorReducer(newDraft('t', 'T'), { type: 'setNose', end: 'front', points: [[1, 2], [3, 4]] });
+    expect(d.touched.nose).toBe(true);
+    expect(d.side.noseFront).toEqual([[1, 2], [3, 4]]);
+    d = editorReducer(d, { type: 'setRect', key: 'headlight', rect: [[0, 0], [5, 5]] });
+    d = editorReducer(d, { type: 'setRect', key: 'rear:sign', rect: [[0, 0], [9, 3]] });
+    d = editorReducer(d, { type: 'setRect', key: 'sideSign', rect: [[1, 1], [8, 2]] });
+    d = editorReducer(d, { type: 'setRect', key: 'headlight', rect: [[1, 1], [6, 6]] });
+    expect(d.front.headlight).toEqual([[1, 1], [6, 6]]);
+    expect(d.rear.sign).toEqual({ rect: [[0, 0], [9, 3]], cols: 112, rows: 16 });
+    expect(d.side.sideSign).toEqual({ rect: [[1, 1], [8, 2]], cols: 84, rows: 16 });
+    expect(d.touched.planes).toEqual(['headlight', 'rear:sign', 'sideSign']);
+  });
+
+  it('moveJoint keeps the pair order-independent', () => {
+    let d = editorReducer(calibrated(), { type: 'addJoint', pair: [635, 688] });
+    const gap = deriveLayout(d).layout.jointGap;
+    // Drag the left edge past the right edge: the pair is just the two edges, in any order.
+    d = editorReducer(d, { type: 'moveJoint', index: 0, edge: 0, u: 741 });
+    expect(d.side.joints[0]).toEqual([741, 688]);
+    expect(deriveLayout(d).layout.jointGap).toBeCloseTo(gap, 9);
+    const flipped = editorReducer(calibrated(), { type: 'addJoint', pair: [688, 741] });
+    expect(deriveLayout(d).layout.sections.map((s) => s.length)).toEqual(deriveLayout(flipped).layout.sections.map((s) => s.length));
+  });
+
+  it('adds, moves and removes layout guides without mutating the input', () => {
+    const d0 = calibrated();
+    let d = editorReducer(d0, { type: 'addBogie', u: 475 });
+    d = editorReducer(d, { type: 'addBogie', u: 2085 });
+    d = editorReducer(d, { type: 'moveBogie', index: 1, u: 2080 });
+    d = editorReducer(d, { type: 'removeBogie', index: 0 });
+    d = editorReducer(d, { type: 'setPantograph', u: 1288 });
+    d = editorReducer(d, { type: 'setV', line: 'floor', v: 940 });
+    d = editorReducer(d, { type: 'setV', line: 'roof', v: 668 });
+    d = editorReducer(d, { type: 'setV', line: 'doorTop', v: 737 });
+    d = editorReducer(d, { type: 'addDoor', u0: 1, u1: 2 });
+    d = editorReducer(d, { type: 'moveDoorEdge', index: 0, edge: 'u1', u: 9 });
+    d = editorReducer(d, { type: 'setShownSide', side: 'L' });
+    d = editorReducer(d, { type: 'setMirror', on: false });
+    expect(d.side).toMatchObject({
+      bogies: [2080],
+      pantograph: 1288,
+      floorV: 940,
+      roofV: 668,
+      doorTopV: 737,
+      doors: [{ u0: 1, u1: 9 }],
+      shownSide: 'L',
+      mirrorSides: false,
+    });
+    d = editorReducer(d, { type: 'removeDoor', index: 0 });
+    d = editorReducer(d, { type: 'setPantograph', u: undefined });
+    d = editorReducer(d, { type: 'setV', line: 'roof', v: undefined });
+    expect(d.side.doors).toEqual([]);
+    expect('pantograph' in d.side).toBe(false);
+    expect('roofV' in d.side).toBe(false);
+    expect(d0.side.bogies).toEqual([]);
+    expect(d.touched).toEqual({ outline: false, nose: false, planes: [] });
+  });
+
+  it('setKnown ignores non-positive or non-finite values', () => {
+    let d = editorReducer(newDraft('t', 'T'), { type: 'setKnown', known: { length: 31.5 } });
+    expect(d.known.length).toBe(31.5);
+    d = editorReducer(d, { type: 'setKnown', known: { width: Number.NaN, floorHeight: -1 } });
+    expect(d.known).toEqual({ length: 31.5, width: 2.4, floorHeight: 0.31 });
+  });
+
+  it('load replaces the draft without touching anything', () => {
+    const t = presets[0];
+    const wayB = draftFromType(t, SIDE, { left: [100, 900], right: [700, 900], rail: [[100, 950], [700, 950]] }, {});
+    const d = editorReducer(newDraft('x', 'X'), { type: 'load', draft: wayB });
+    expect(d).toBe(wayB);
+    expect(d.touched).toEqual({ outline: false, nose: false, planes: [] });
+  });
+});
+
+describe('calibration guard', () => {
+  it('accepts a sane side calibration and rejects degenerate ones', () => {
+    expect(checkSideCalib(SIDE)).toBeUndefined();
+    expect(checkSideCalib({ ...SIDE, rear: SIDE.front })).toMatch(/end/i);
+    expect(checkSideCalib({ ...SIDE, rail: [[400, 966], [400, 966]] })).toMatch(/rail/i);
+    expect(checkSideCalib({ ...SIDE, rear: [90, 966] })).toMatch(/50 px/);
+    // Stacked vertically: far apart in raw distance, but no length along the rail.
+    expect(checkSideCalib({ ...SIDE, rear: [60, 400] })).toMatch(/50 px/);
+  });
+  it('guards the front calibration the same way', () => {
+    const f = { left: [100, 900] as [number, number], right: [700, 900] as [number, number], rail: [[100, 950], [700, 950]] as [[number, number], [number, number]] };
+    expect(checkFrontCalib(f)).toBeUndefined();
+    expect(checkFrontCalib({ ...f, right: f.left })).toMatch(/extreme/i);
+    expect(checkFrontCalib({ ...f, rail: [[5, 5], [5, 5]] })).toMatch(/rail/i);
+    expect(checkFrontCalib({ ...f, right: [130, 900] })).toMatch(/50 px/);
+  });
+});
+
+describe('sideRotatedToRaw', () => {
+  it('inverts sideFrame.rotate on a tilted image', () => {
+    const f = sideFrame(SIDE_TILTED, 30);
+    const toRaw = sideRotatedToRaw(SIDE_TILTED, 30);
+    for (const p of [[52, 940], [1300, 700], [2530, 1030], [400, 966]] as [number, number][]) {
+      const back = toRaw(f.rotate(p));
+      expect(back[0]).toBeCloseTo(p[0], 6);
+      expect(back[1]).toBeCloseTo(p[1], 6);
+    }
+  });
+});
+
+describe('endRotatedToRaw', () => {
+  it('inverts endFrame.rotate on a tilted front image', () => {
+    const c = { left: [300, 880] as [number, number], right: [1500, 910] as [number, number], rail: [[350, 1000], [1450, 1030]] as [[number, number], [number, number]] };
+    for (const view of ['front', 'rear'] as const) {
+      const f = endFrame(c, 2.4, view);
+      const toRaw = endRotatedToRaw(c, 2.4, view);
+      for (const p of [[300, 880], [900, 400], [1450, 1030]] as [number, number][]) {
+        const back = toRaw(f.rotate(p));
+        expect(back[0]).toBeCloseTo(p[0], 6);
+        expect(back[1]).toBeCloseTo(p[1], 6);
+      }
+    }
+  });
+});

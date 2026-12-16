@@ -1,0 +1,205 @@
+/**
+ * Pure editor state: the reducer over `TypeDraft` and the calibration guard. No React here, so
+ * it runs in node tests.
+ *
+ * Pixel spaces: calibration clicks, outline, nose points and rectangles are raw image pixels;
+ * the scalar side guides (joints, doors, bogies, pantograph, floor/roof/door-top lines) are in the
+ * tilt-corrected (rotated) side image, as `deriveLayout` reads them.
+ */
+import {
+  DOUBLE_DOOR_MIN,
+  FRONT_SIGN_SIZE,
+  SIDE_SIGN_SIZE,
+  endFrame,
+  sideFrame,
+  type EndGroup,
+  type FrontCalib,
+  type ImageRef,
+  type Px,
+  type Rect,
+  type SideCalib,
+  type TypeDraft,
+} from '@vs/type-editor-core';
+
+/** Plane groups that a rectangle can set (the `touched.planes` keys of derive.ts). */
+export type RectKey = EndGroup | `rear:${EndGroup}` | 'sideSign';
+export type ImageView = 'side' | 'front' | 'rear';
+
+export type EditorAction =
+  | { type: 'load'; draft: TypeDraft }
+  | { type: 'setMeta'; name?: string; id?: string }
+  | { type: 'setImage'; view: ImageView; image: ImageRef | undefined }
+  | { type: 'setCalib'; view: 'side'; calib: SideCalib | undefined }
+  | { type: 'setCalib'; view: 'front' | 'rear'; calib: FrontCalib | undefined }
+  | { type: 'setKnown'; known: Partial<TypeDraft['known']> }
+  | { type: 'addJoint'; pair: [number, number] }
+  | { type: 'moveJoint'; index: number; edge: 0 | 1; u: number }
+  | { type: 'removeJoint'; index: number }
+  | { type: 'addDoor'; u0: number; u1: number }
+  | { type: 'moveDoorEdge'; index: number; edge: 'u0' | 'u1'; u: number }
+  | { type: 'toggleLeaves'; index: number }
+  | { type: 'removeDoor'; index: number }
+  | { type: 'addBogie'; u: number }
+  | { type: 'moveBogie'; index: number; u: number }
+  | { type: 'removeBogie'; index: number }
+  | { type: 'setPantograph'; u: number | undefined }
+  | { type: 'setV'; line: 'floor' | 'roof' | 'doorTop'; v: number | undefined }
+  | { type: 'setShownSide'; side: 'L' | 'R' }
+  | { type: 'setMirror'; on: boolean }
+  | { type: 'setOutline'; view: 'front' | 'rear'; points: Px[] | undefined }
+  | { type: 'setNose'; end: 'front' | 'rear'; points: Px[] | undefined }
+  | { type: 'setRect'; key: RectKey; rect: Rect | undefined };
+
+const V_KEY = { floor: 'floorV', roof: 'roofV', doorTop: 'doorTopV' } as const;
+
+const replaceAt = <T>(xs: T[], i: number, f: (x: T) => T): T[] => xs.map((x, k) => (k === i ? f(x) : x));
+const removeAt = <T>(xs: T[], i: number): T[] => xs.filter((_, k) => k !== i);
+/** Set or delete an optional key without leaving `key: undefined` behind. */
+function withOpt<T extends object, K extends keyof T>(o: T, key: K, value: T[K] | undefined): T {
+  const out = { ...o };
+  if (value === undefined) delete out[key];
+  else out[key] = value;
+  return out;
+}
+const touchPlane = (t: TypeDraft['touched'], key: string): TypeDraft['touched'] =>
+  t.planes.includes(key) ? t : { ...t, planes: [...t.planes, key] };
+const positive = (v: number | undefined): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
+
+/** Door leaves by the width rule (no override); 1 when the side image is not calibrated. */
+function autoLeaves(d: TypeDraft, u0: number, u1: number): 1 | 2 {
+  if (!d.sideCalib) return 1;
+  const width = Math.abs(u1 - u0) * sideFrame(d.sideCalib, d.known.length).s;
+  return width > DOUBLE_DOOR_MIN ? 2 : 1;
+}
+
+export function editorReducer(d: TypeDraft, a: EditorAction): TypeDraft {
+  const side = (s: Partial<TypeDraft['side']>): TypeDraft => ({ ...d, side: { ...d.side, ...s } });
+  switch (a.type) {
+    case 'load':
+      return a.draft;
+    case 'setMeta':
+      return { ...d, ...(a.name !== undefined ? { name: a.name } : {}), ...(a.id ? { id: a.id } : {}) };
+    case 'setImage':
+      return { ...d, images: withOpt(d.images, a.view, a.image) };
+    case 'setCalib': {
+      const key = a.view === 'side' ? 'sideCalib' : a.view === 'front' ? 'frontCalib' : 'rearCalib';
+      return withOpt(d, key, a.calib as never);
+    }
+    case 'setKnown': {
+      const k = { ...d.known };
+      for (const key of ['length', 'width', 'floorHeight'] as const) if (positive(a.known[key])) k[key] = a.known[key];
+      return { ...d, known: k };
+    }
+    case 'addJoint':
+      return side({ joints: [...d.side.joints, [a.pair[0], a.pair[1]]] });
+    case 'moveJoint':
+      return side({
+        joints: replaceAt(d.side.joints, a.index, (j) => (a.edge === 0 ? [a.u, j[1]] : [j[0], a.u])),
+      });
+    case 'removeJoint':
+      return side({ joints: removeAt(d.side.joints, a.index) });
+    case 'addDoor':
+      return side({ doors: [...d.side.doors, { u0: a.u0, u1: a.u1 }] });
+    case 'moveDoorEdge':
+      return side({ doors: replaceAt(d.side.doors, a.index, (g) => ({ ...g, [a.edge]: a.u })) });
+    case 'toggleLeaves':
+      // Width rule -> the other leaf count -> back to the width rule.
+      return side({
+        doors: replaceAt(d.side.doors, a.index, (g) => {
+          if (g.leavesOverride !== undefined) return { u0: g.u0, u1: g.u1 };
+          return { ...g, leavesOverride: autoLeaves(d, g.u0, g.u1) === 2 ? 1 : 2 };
+        }),
+      });
+    case 'removeDoor':
+      return side({ doors: removeAt(d.side.doors, a.index) });
+    case 'addBogie':
+      return side({ bogies: [...d.side.bogies, a.u] });
+    case 'moveBogie':
+      return side({ bogies: replaceAt(d.side.bogies, a.index, () => a.u) });
+    case 'removeBogie':
+      return side({ bogies: removeAt(d.side.bogies, a.index) });
+    case 'setPantograph':
+      return { ...d, side: withOpt(d.side, 'pantograph', a.u) };
+    case 'setV':
+      return { ...d, side: withOpt(d.side, V_KEY[a.line], a.v) };
+    case 'setShownSide':
+      return side({ shownSide: a.side });
+    case 'setMirror':
+      return side({ mirrorSides: a.on });
+    case 'setOutline':
+      return { ...d, [a.view]: withOpt(d[a.view], 'outline', a.points), touched: { ...d.touched, outline: true } };
+    case 'setNose': {
+      const key = a.end === 'front' ? 'noseFront' : 'noseRear';
+      return { ...d, side: withOpt(d.side, key, a.points), touched: { ...d.touched, nose: true } };
+    }
+    case 'setRect': {
+      const touched = touchPlane(d.touched, a.key);
+      if (a.key === 'sideSign') {
+        const sign = a.rect && { cols: SIDE_SIGN_SIZE.cols, rows: SIDE_SIGN_SIZE.rows, ...d.side.sideSign, rect: a.rect };
+        return { ...d, side: withOpt(d.side, 'sideSign', sign), touched };
+      }
+      const [view, group] = a.key.startsWith('rear:') ? (['rear', a.key.slice(5)] as const) : (['front', a.key] as const);
+      const g = group as EndGroup;
+      const end = d[view];
+      const value = g === 'sign' ? a.rect && { cols: FRONT_SIGN_SIZE.cols, rows: FRONT_SIGN_SIZE.rows, ...end.sign, rect: a.rect } : a.rect;
+      return { ...d, [view]: withOpt(end, g, value as never), touched };
+    }
+  }
+}
+
+/** Minimum distance (natural px, along the rail) between the two end or extreme clicks. */
+export const MIN_CALIB_SPAN = 50;
+
+const same = (p: Px, q: Px) => p[0] === q[0] && p[1] === q[1];
+
+function checkRail(rail: [Px, Px]): string | undefined {
+  if (same(rail[0], rail[1])) return 'The two rail points are identical; click two points far apart on the rail.';
+  if (Math.hypot(rail[1][0] - rail[0][0], rail[1][1] - rail[0][1]) < MIN_CALIB_SPAN) {
+    return `The two rail points are less than ${MIN_CALIB_SPAN} px apart; click them far apart.`;
+  }
+  return undefined;
+}
+
+/** Why a side calibration is unusable (would give no or infinite scale), or undefined when fine. */
+export function checkSideCalib(c: SideCalib): string | undefined {
+  if (same(c.front, c.rear)) return 'The front and rear end clicks are identical.';
+  const r = checkRail(c.rail);
+  if (r) return r;
+  const f = sideFrame(c, 1);
+  const span = Math.abs(f.rotate(c.rear)[0] - f.rotate(c.front)[0]);
+  if (!(span >= MIN_CALIB_SPAN)) return `The end clicks are less than ${MIN_CALIB_SPAN} px apart along the rail.`;
+  return undefined;
+}
+
+/** Why a front (or rear) calibration is unusable, or undefined when fine. */
+export function checkFrontCalib(c: FrontCalib): string | undefined {
+  if (same(c.left, c.right)) return 'The left and right extreme clicks are identical.';
+  const r = checkRail(c.rail);
+  if (r) return r;
+  const f = endFrame(c, 1, 'front');
+  const span = Math.abs(f.rotate(c.right)[0] - f.rotate(c.left)[0]);
+  if (!(span >= MIN_CALIB_SPAN)) return `The extreme clicks are less than ${MIN_CALIB_SPAN} px apart along the rail.`;
+  return undefined;
+}
+
+/**
+ * Rotated (tilt-corrected) side pixel -> raw image pixel: the inverse of `sideFrame.rotate`, done
+ * through vehicle space and `toPx`.
+ */
+export function sideRotatedToRaw(c: SideCalib, length: number): (p: Px) => Px {
+  const f = sideFrame(c, length);
+  const uF = f.rotate(c.front)[0];
+  const uR = f.rotate(c.rear)[0];
+  const sign = Math.sign(uR - uF) || 1;
+  const vRail = f.rotate(c.rail[1])[1];
+  return ([u, v]) => f.toPx(length / 2 - (u - uF) * f.s * sign, (vRail - v) * f.s);
+}
+
+/** Rotated (tilt-corrected) front/rear pixel -> raw image pixel, through `endFrame.toPx`. */
+export function endRotatedToRaw(c: FrontCalib, width: number, view: 'front' | 'rear'): (p: Px) => Px {
+  const f = endFrame(c, width, view);
+  const uc = (f.rotate(c.left)[0] + f.rotate(c.right)[0]) / 2;
+  const vRail = f.rotate(c.rail[1])[1];
+  const k = view === 'front' ? -1 : 1;
+  return ([u, v]) => f.toPx(k * (u - uc) * f.s, (vRail - v) * f.s);
+}

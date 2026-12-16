@@ -1,0 +1,266 @@
+import { useEffect, useRef } from 'react';
+import type { Px } from '@vs/type-editor-core';
+
+/**
+ * A guide drawn over the image. All points are raw natural image pixels; vertical and horizontal
+ * lines are given by their two (tilt-corrected) endpoints, so they follow the rail tilt.
+ */
+export interface Guide {
+  id: string;
+  kind: 'point' | 'vline' | 'hline' | 'polyline';
+  points: Px[];
+  label?: string;
+  color?: string;
+  /** default true */
+  draggable?: boolean;
+  dashed?: boolean;
+  /** Label position relative to its anchor, in screen px. */
+  labelOffset?: [number, number];
+}
+
+export interface ImageCanvasProps {
+  image: HTMLImageElement | null;
+  guides: Guide[];
+  /** 'place': a click (not a drag) calls onPlace. Dragging empty space always pans. */
+  mode: 'place' | 'pan';
+  onPlace?: (p: Px) => void;
+  /** A guide (or, for a polyline, its vertex) dragged to p. */
+  onMove?: (id: string, p: Px, vertex?: number) => void;
+  /** Hint shown in the corner. */
+  hint?: string;
+}
+
+/** Hit tolerance in screen px. */
+export const HIT_PX = 8;
+const CLICK_SLOP = 4;
+const COLORS: Record<Guide['kind'], string> = { point: '#ffd54a', vline: '#4fc3f7', hline: '#81c784', polyline: '#ff8a65' };
+
+interface View { scale: number; ox: number; oy: number }
+type Hit = { id: string; vertex?: number; dist: number; prio: number };
+
+function segDist(p: Px, a: Px, b: Px): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
+
+export function ImageCanvas({ image, guides, mode, onPlace, onMove, hint }: ImageCanvasProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const view = useRef<View>({ scale: 1, ox: 0, oy: 0 });
+  const props = useRef({ image, guides, mode, onPlace, onMove });
+  props.current = { image, guides, mode, onPlace, onMove };
+  const drawRef = useRef<() => void>(() => {});
+  const fitted = useRef<HTMLImageElement | null>(null);
+  const fitRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    const el = host.current!;
+    const cv = canvas.current!;
+    const ctx = cv.getContext('2d')!;
+    const toScreen = (p: Px): Px => [p[0] * view.current.scale + view.current.ox, p[1] * view.current.scale + view.current.oy];
+    const toNat = (s: Px): Px => [(s[0] - view.current.ox) / view.current.scale, (s[1] - view.current.oy) / view.current.scale];
+
+    const fit = () => {
+      const img = props.current.image;
+      if (!img || !el.clientWidth || !el.clientHeight) return;
+      const scale = Math.min(el.clientWidth / img.naturalWidth, el.clientHeight / img.naturalHeight) * 0.96;
+      view.current = { scale, ox: (el.clientWidth - img.naturalWidth * scale) / 2, oy: (el.clientHeight - img.naturalHeight * scale) / 2 };
+      fitted.current = img;
+    };
+
+    /** Label boxes placed in this frame; a new label moves up (then down) to avoid them. */
+    let placed: [number, number, number, number][] = [];
+    const label = (text: string, x: number, y: number, color: string) => {
+      ctx.font = '12px system-ui, sans-serif';
+      const w = ctx.measureText(text).width + 8;
+      const bx = Math.min(Math.max(2, x), cv.clientWidth - w - 2);
+      const free = (by: number) => placed.every(([px, py, pw, ph]) => bx + w <= px || px + pw <= bx || by + 18 <= py || py + ph <= by);
+      const base = y - 18;
+      let by = Math.min(Math.max(2, base), cv.clientHeight - 20);
+      for (const dy of [0, -20, -40, -60, -80, 20, 40, 60, -100, -120]) {
+        const cand = base + dy;
+        if (cand < 2 || cand > cv.clientHeight - 20) continue;
+        if (free(cand)) {
+          by = cand;
+          break;
+        }
+      }
+      placed.push([bx, by, w, 18]);
+      ctx.fillStyle = 'rgba(16,18,22,0.82)';
+      ctx.fillRect(bx, by, w, 18);
+      ctx.fillStyle = color;
+      ctx.fillText(text, bx + 4, by + 13);
+    };
+
+    const draw = () => {
+      const { image: img, guides: gs } = props.current;
+      if (img && fitted.current !== img) fit();
+      const dpr = window.devicePixelRatio || 1;
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+        cv.width = Math.round(w * dpr);
+        cv.height = Math.round(h * dpr);
+      }
+      const v = view.current;
+      cv.dataset.scale = String(v.scale);
+      cv.dataset.ox = String(v.ox);
+      cv.dataset.oy = String(v.oy);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = '#101216';
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      if (img) {
+        ctx.setTransform(dpr * v.scale, 0, 0, dpr * v.scale, dpr * v.ox, dpr * v.oy);
+        ctx.imageSmoothingEnabled = v.scale < 2;
+        ctx.drawImage(img, 0, 0);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      placed = [];
+      for (const g of gs) {
+        const color = g.color ?? COLORS[g.kind];
+        const pts = g.points.map(toScreen);
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash(g.dashed ? [6, 4] : []);
+        if (g.kind !== 'point' && pts.length > 1) {
+          ctx.beginPath();
+          pts.forEach((p, k) => (k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        if (g.kind === 'point' || g.kind === 'polyline') {
+          for (const p of pts) {
+            ctx.beginPath();
+            ctx.arc(p[0], p[1], g.kind === 'point' ? 5 : 3.5, 0, Math.PI * 2);
+            ctx.stroke();
+            if (g.kind === 'polyline') ctx.fill();
+          }
+          if (g.kind === 'point' && pts[0]) {
+            ctx.beginPath();
+            ctx.moveTo(pts[0][0] - 9, pts[0][1]);
+            ctx.lineTo(pts[0][0] + 9, pts[0][1]);
+            ctx.moveTo(pts[0][0], pts[0][1] - 9);
+            ctx.lineTo(pts[0][0], pts[0][1] + 9);
+            ctx.stroke();
+          }
+        }
+        if (g.label && pts.length) {
+          // Lines: at the upper end (vline) or the right end (hline); points: beside the point.
+          let at = pts[pts.length - 1];
+          if (g.kind === 'vline') at = pts[0][1] < pts[1][1] ? pts[0] : pts[1];
+          if (g.kind === 'hline') at = pts[0][0] > pts[1][0] ? pts[0] : pts[1];
+          const [dx, dy] = g.labelOffset ?? [6, g.kind === 'hline' ? -2 : -4];
+          label(g.label, at[0] + dx, at[1] + dy, color);
+        }
+      }
+    };
+    drawRef.current = draw;
+
+    const hitTest = (s: Px): Hit | undefined => {
+      let best: Hit | undefined;
+      for (const g of props.current.guides) {
+        if (g.draggable === false) continue;
+        const pts = g.points.map(toScreen);
+        const consider = (h: Hit) => {
+          if (h.dist <= HIT_PX && (!best || h.prio < best.prio || (h.prio === best.prio && h.dist < best.dist))) best = h;
+        };
+        if (g.kind === 'point' && pts[0]) consider({ id: g.id, dist: Math.hypot(s[0] - pts[0][0], s[1] - pts[0][1]), prio: 0 });
+        else if (g.kind === 'polyline') pts.forEach((p, k) => consider({ id: g.id, vertex: k, dist: Math.hypot(s[0] - p[0], s[1] - p[1]), prio: 0 }));
+        else if (pts.length > 1) consider({ id: g.id, dist: segDist(s, pts[0], pts[1]), prio: 1 });
+      }
+      return best;
+    };
+
+    const local = (e: { clientX: number; clientY: number }): Px => {
+      const r = cv.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
+
+    let drag: { hit: Hit } | undefined;
+    let pan: { start: Px; o0: Px; moved: boolean } | undefined;
+
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const s = local(e);
+      cv.setPointerCapture(e.pointerId);
+      const hit = hitTest(s);
+      if (hit && props.current.onMove) drag = { hit };
+      else pan = { start: s, o0: [view.current.ox, view.current.oy], moved: false };
+    };
+    const onMovePtr = (e: PointerEvent) => {
+      const s = local(e);
+      if (drag) {
+        props.current.onMove?.(drag.hit.id, toNat(s), drag.hit.vertex);
+        return;
+      }
+      if (pan) {
+        if (Math.hypot(s[0] - pan.start[0], s[1] - pan.start[1]) > CLICK_SLOP) pan.moved = true;
+        if (pan.moved) {
+          view.current = { ...view.current, ox: pan.o0[0] + s[0] - pan.start[0], oy: pan.o0[1] + s[1] - pan.start[1] };
+          draw();
+        }
+        return;
+      }
+      cv.style.cursor = hitTest(s) ? 'grab' : props.current.mode === 'place' ? 'crosshair' : 'default';
+    };
+    const onUp = (e: PointerEvent) => {
+      if (pan && !pan.moved && props.current.mode === 'place' && props.current.image) props.current.onPlace?.(toNat(local(e)));
+      drag = undefined;
+      pan = undefined;
+    };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const s = local(e);
+      const v = view.current;
+      const k = Math.exp(-e.deltaY * 0.0015);
+      const scale = Math.min(40, Math.max(0.02, v.scale * k));
+      const kk = scale / v.scale;
+      view.current = { scale, ox: s[0] - (s[0] - v.ox) * kk, oy: s[1] - (s[1] - v.oy) * kk };
+      draw();
+    };
+    fitRef.current = () => {
+      fit();
+      draw();
+    };
+
+    cv.addEventListener('pointerdown', onDown);
+    cv.addEventListener('pointermove', onMovePtr);
+    cv.addEventListener('pointerup', onUp);
+    cv.addEventListener('pointercancel', onUp);
+    cv.addEventListener('wheel', onWheel, { passive: false });
+    const ro = new ResizeObserver(() => {
+      if (!fitted.current) fit();
+      draw();
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      cv.removeEventListener('pointerdown', onDown);
+      cv.removeEventListener('pointermove', onMovePtr);
+      cv.removeEventListener('pointerup', onUp);
+      cv.removeEventListener('pointercancel', onUp);
+      cv.removeEventListener('wheel', onWheel);
+    };
+  }, []);
+
+  useEffect(() => {
+    drawRef.current();
+  }, [image, guides]);
+
+  return (
+    <div className="ed-canvas" ref={host}>
+      <canvas ref={canvas} />
+      {!image && <div className="ed-canvas-empty">No image loaded</div>}
+      {hint && <div className="ed-canvas-hint">{hint}</div>}
+      {image && (
+        <button className="ed-canvas-fit" onClick={() => fitRef.current()} title="Fit the image (wheel zooms, drag pans)">
+          Fit
+        </button>
+      )}
+    </div>
+  );
+}

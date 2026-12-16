@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { presets, type VehicleType } from '@vs/vehicle-type';
+import { EditorApp } from './editor/EditorApp';
 import { PreviewApp } from './preview/PreviewApp';
 import { listVehicleOptions } from './preview/vehicleOptions';
 import { listTypes } from './storage';
@@ -42,7 +43,7 @@ export function App() {
         {mode === 'preview' ? (
           <PreviewApp key={`${sel}:${option.id}:${hash}`} type={option.type} options={options} selected={sel} onPick={(i) => options[i] && setPick({ source: options[i].source, id: options[i].id })} />
         ) : (
-          <div className="placeholder">Type editor — coming in the next step</div>
+          <EditorApp />
         )}
       </div>
     </div>
