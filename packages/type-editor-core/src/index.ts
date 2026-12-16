@@ -7,3 +7,4 @@ export * from './planes';
 export * from './derive';
 export * from './inverse';
 export * from './checks';
+export * from './overlay';

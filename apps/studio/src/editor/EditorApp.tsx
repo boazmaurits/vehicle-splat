@@ -4,21 +4,14 @@ import { saveDraft } from '../storage';
 import { Live3D } from './Live3D';
 import { STEPS, StepList, type StepId } from './StepList';
 import { useDraft } from './useDraft';
+import { CheckStep } from './steps/Check';
 import { FrontStep } from './steps/Front';
 import { LayoutStep } from './steps/Layout';
+import { NoseStep } from './steps/Nose';
+import { PlanesStep } from './steps/Planes';
 import { Issues, StepLayout, m2, type StepProps } from './steps/shared';
 import { SideStep } from './steps/Side';
 import { StartStep } from './steps/Start';
-
-function Placeholder({ step, derived }: { step: StepId } & Pick<StepProps, 'derived'>) {
-  const label = STEPS.find((s) => s.id === step)?.label ?? step;
-  const items = step === 'check' ? derived.warnings : derived.warnings.filter((w) => w.step === step);
-  return (
-    <StepLayout controls={<><h2>{label}</h2><p className="ed-note">This step comes in the next part of the editor.</p><Issues items={items} /></>}>
-      <div className="placeholder">{label}: coming next</div>
-    </StepLayout>
-  );
-}
 
 function Numbers({ derived, draft }: Pick<StepProps, 'derived' | 'draft'>) {
   const t = derived.type;
@@ -72,7 +65,9 @@ export function EditorApp() {
       step === 'side' ? <SideStep key={draft.id} {...props} />
       : step === 'layout' ? <LayoutStep key={draft.id} {...props} />
       : step === 'front' ? <FrontStep key={draft.id} {...props} />
-      : <Placeholder step={step} derived={derived} />;
+      : step === 'nose' ? <NoseStep key={draft.id} {...props} />
+      : step === 'planes' ? <PlanesStep key={draft.id} {...props} />
+      : <CheckStep key={draft.id} {...props} />;
   }
 
   const shownType = calibOnly ? draft?.base : derived?.ok ? derived.type : undefined;

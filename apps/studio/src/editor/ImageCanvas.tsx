@@ -1,14 +1,16 @@
 import { useEffect, useRef } from 'react';
-import type { Px } from '@vs/type-editor-core';
-import { gestureMove, gestureUp, startGesture, type Gesture } from './gesture';
+import type { Px, Rect } from '@vs/type-editor-core';
+import { gestureMove, gestureUp, startGesture, type CanvasMode, type Gesture } from './gesture';
 
 /**
  * A guide drawn over the image. All points are raw natural image pixels; vertical and horizontal
  * lines are given by their two (tilt-corrected) endpoints, so they follow the rail tilt.
+ * - rect: two opposite corners; its four corners are draggable (vertex 0..3, see `rectCorners`).
+ * - segments: independent line segments (points taken in pairs), never hit-tested; the overlay.
  */
 export interface Guide {
   id: string;
-  kind: 'point' | 'vline' | 'hline' | 'polyline';
+  kind: 'point' | 'vline' | 'hline' | 'polyline' | 'rect' | 'segments';
   points: Px[];
   label?: string;
   color?: string;
@@ -17,14 +19,33 @@ export interface Guide {
   dashed?: boolean;
   /** Label position relative to its anchor, in screen px. */
   labelOffset?: [number, number];
+  /** Stroke alpha, 0..1 (default 1). */
+  opacity?: number;
+}
+
+/** The four corners of a rectangle guide: the two given corners, then the other two. */
+export const rectCorners = (r: Rect): Px[] => [r[0], r[1], [r[0][0], r[1][1]], [r[1][0], r[0][1]]];
+
+/** The rectangle with corner `k` (as numbered by `rectCorners`) moved to p. */
+export function moveRectCorner(r: Rect, k: number, p: Px): Rect {
+  const [a, b] = r;
+  if (k === 0) return [p, b];
+  if (k === 1) return [a, p];
+  if (k === 2) return [[p[0], a[1]], [b[0], p[1]]];
+  return [[a[0], p[1]], [p[0], b[1]]];
 }
 
 export interface ImageCanvasProps {
   image: HTMLImageElement | null;
   guides: Guide[];
-  /** 'place': a click (no movement past the slop) calls onPlace, also on top of a guide. A drag moves the guide under it, or pans. */
-  mode: 'place' | 'pan';
+  /**
+   * 'place': a click (no movement past the slop) calls onPlace, also on top of a guide. A drag moves the guide under it, or pans.
+   * 'draw': a drag on empty space draws a rectangle (onDraw); Shift+drag pans; a drag on a guide still moves it.
+   */
+  mode: CanvasMode;
   onPlace?: (p: Px) => void;
+  /** Draw mode: the rectangle dragged out, natural px. */
+  onDraw?: (r: Rect) => void;
   /** A guide (or, for a polyline, its vertex) dragged to p. */
   onMove?: (id: string, p: Px, vertex?: number) => void;
   /** Hint shown in the corner. */
@@ -33,7 +54,9 @@ export interface ImageCanvasProps {
 
 /** Hit tolerance in screen px. */
 export const HIT_PX = 8;
-const COLORS: Record<Guide['kind'], string> = { point: '#ffd54a', vline: '#4fc3f7', hline: '#81c784', polyline: '#ff8a65' };
+const COLORS: Record<Guide['kind'], string> = { point: '#ffd54a', vline: '#4fc3f7', hline: '#81c784', polyline: '#ff8a65', rect: '#ce93d8', segments: '#00e5ff' };
+/** Rubber-band rectangles smaller than this (natural px, either side) are dropped. */
+const MIN_RECT_PX = 2;
 
 interface View { scale: number; ox: number; oy: number }
 type Hit = { id: string; vertex?: number; dist: number; prio: number };
@@ -46,12 +69,12 @@ function segDist(p: Px, a: Px, b: Px): number {
   return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
-export function ImageCanvas({ image, guides, mode, onPlace, onMove, hint }: ImageCanvasProps) {
+export function ImageCanvas({ image, guides, mode, onPlace, onDraw, onMove, hint }: ImageCanvasProps) {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<View>({ scale: 1, ox: 0, oy: 0 });
-  const props = useRef({ image, guides, mode, onPlace, onMove });
-  props.current = { image, guides, mode, onPlace, onMove };
+  const props = useRef({ image, guides, mode, onPlace, onDraw, onMove });
+  props.current = { image, guides, mode, onPlace, onDraw, onMove };
   const drawRef = useRef<() => void>(() => {});
   const fitted = useRef<HTMLImageElement | null>(null);
   const fitRef = useRef<() => void>(() => {});
@@ -70,6 +93,9 @@ export function ImageCanvas({ image, guides, mode, onPlace, onMove, hint }: Imag
       view.current = { scale, ox: (el.clientWidth - img.naturalWidth * scale) / 2, oy: (el.clientHeight - img.naturalHeight * scale) / 2 };
       fitted.current = img;
     };
+
+    /** The rectangle being drawn (natural px). */
+    let band: Rect | undefined;
 
     /** Label boxes placed in this frame; a new label moves up (then down) to avoid them. */
     let placed: [number, number, number, number][] = [];
@@ -121,12 +147,40 @@ export function ImageCanvas({ image, guides, mode, onPlace, onMove, hint }: Imag
       placed = [];
       for (const g of gs) {
         const color = g.color ?? COLORS[g.kind];
-        const pts = g.points.map(toScreen);
+        ctx.globalAlpha = g.opacity ?? 1;
+        if (g.kind === 'segments') {
+          // Many segments: one path, no handles, no per-point allocation.
+          const { scale, ox, oy } = view.current;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1;
+          ctx.setLineDash(g.dashed ? [6, 4] : []);
+          ctx.beginPath();
+          for (let k = 0; k + 1 < g.points.length; k += 2) {
+            const a = g.points[k];
+            const b = g.points[k + 1];
+            ctx.moveTo(a[0] * scale + ox, a[1] * scale + oy);
+            ctx.lineTo(b[0] * scale + ox, b[1] * scale + oy);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+          continue;
+        }
+        const pts = (g.kind === 'rect' && g.points.length === 2 ? rectCorners([g.points[0], g.points[1]]) : g.points).map(toScreen);
         ctx.strokeStyle = color;
         ctx.fillStyle = color;
         ctx.lineWidth = 1.5;
         ctx.setLineDash(g.dashed ? [6, 4] : []);
-        if (g.kind !== 'point' && pts.length > 1) {
+        if (g.kind === 'rect' && pts.length === 4) {
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          ctx.lineTo(pts[3][0], pts[3][1]);
+          ctx.lineTo(pts[1][0], pts[1][1]);
+          ctx.lineTo(pts[2][0], pts[2][1]);
+          ctx.closePath();
+          ctx.stroke();
+          if (g.draggable !== false) for (const p of pts) ctx.fillRect(p[0] - 3, p[1] - 3, 6, 6);
+        } else if (g.kind !== 'point' && pts.length > 1) {
           ctx.beginPath();
           pts.forEach((p, k) => (k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
           ctx.stroke();
@@ -149,13 +203,23 @@ export function ImageCanvas({ image, guides, mode, onPlace, onMove, hint }: Imag
           }
         }
         if (g.label && pts.length) {
-          // Lines: at the upper end (vline) or the right end (hline); points: beside the point.
+          // Lines: at the upper end (vline) or the right end (hline); rects: above the top-left corner; points: beside the point.
           let at = pts[pts.length - 1];
+          if (g.kind === 'rect') at = [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1]))];
           if (g.kind === 'vline') at = pts[0][1] < pts[1][1] ? pts[0] : pts[1];
           if (g.kind === 'hline') at = pts[0][0] > pts[1][0] ? pts[0] : pts[1];
           const [dx, dy] = g.labelOffset ?? [6, g.kind === 'hline' ? -2 : -4];
           label(g.label, at[0] + dx, at[1] + dy, color);
         }
+        ctx.globalAlpha = 1;
+      }
+      if (band) {
+        const [a, b] = band.map(toScreen);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+        ctx.setLineDash([]);
       }
     };
     drawRef.current = draw;
@@ -163,13 +227,13 @@ export function ImageCanvas({ image, guides, mode, onPlace, onMove, hint }: Imag
     const hitTest = (s: Px): Hit | undefined => {
       let best: Hit | undefined;
       for (const g of props.current.guides) {
-        if (g.draggable === false) continue;
-        const pts = g.points.map(toScreen);
+        if (g.draggable === false || g.kind === 'segments') continue;
+        const pts = (g.kind === 'rect' && g.points.length === 2 ? rectCorners([g.points[0], g.points[1]]) : g.points).map(toScreen);
         const consider = (h: Hit) => {
           if (h.dist <= HIT_PX && (!best || h.prio < best.prio || (h.prio === best.prio && h.dist < best.dist))) best = h;
         };
         if (g.kind === 'point' && pts[0]) consider({ id: g.id, dist: Math.hypot(s[0] - pts[0][0], s[1] - pts[0][1]), prio: 0 });
-        else if (g.kind === 'polyline') pts.forEach((p, k) => consider({ id: g.id, vertex: k, dist: Math.hypot(s[0] - p[0], s[1] - p[1]), prio: 0 }));
+        else if (g.kind === 'polyline' || g.kind === 'rect') pts.forEach((p, k) => consider({ id: g.id, vertex: k, dist: Math.hypot(s[0] - p[0], s[1] - p[1]), prio: 0 }));
         else if (pts.length > 1) consider({ id: g.id, dist: segDist(s, pts[0], pts[1]), prio: 1 });
       }
       return best;
@@ -188,18 +252,21 @@ export function ImageCanvas({ image, guides, mode, onPlace, onMove, hint }: Imag
       const s = local(e);
       cv.setPointerCapture(e.pointerId);
       const hit = props.current.onMove ? hitTest(s) : undefined;
-      press = { g: startGesture(s, !!hit), hit, o0: [view.current.ox, view.current.oy] };
+      press = { g: startGesture(s, !!hit, props.current.mode === 'draw' && !e.shiftKey), hit, o0: [view.current.ox, view.current.oy] };
     };
     const onMovePtr = (e: PointerEvent) => {
       const s = local(e);
       if (!press) {
-        cv.style.cursor = hitTest(s) ? 'grab' : props.current.mode === 'place' ? 'crosshair' : 'default';
+        cv.style.cursor = hitTest(s) ? 'grab' : props.current.mode !== 'pan' ? 'crosshair' : 'default';
         return;
       }
       const r = gestureMove(press.g, s);
       press.g = r.g;
       if (r.action === 'drag' && press.hit) props.current.onMove?.(press.hit.id, toNat(s), press.hit.vertex);
-      else if (r.action === 'pan') {
+      else if (r.action === 'draw') {
+        band = [toNat(press.g.start), toNat(s)];
+        draw();
+      } else if (r.action === 'pan') {
         view.current = { ...view.current, ox: press.o0[0] + s[0] - press.g.start[0], oy: press.o0[1] + s[1] - press.g.start[1] };
         draw();
       }
@@ -207,11 +274,25 @@ export function ImageCanvas({ image, guides, mode, onPlace, onMove, hint }: Imag
     const onUp = (e: PointerEvent) => {
       const p = press;
       press = undefined;
-      if (p && gestureUp(p.g, props.current.mode, !!props.current.image) === 'place') props.current.onPlace?.(toNat(local(e)));
+      const b = band;
+      band = undefined;
+      if (!p) return;
+      const r = gestureUp(p.g, props.current.mode, !!props.current.image);
+      if (r === 'place') props.current.onPlace?.(toNat(local(e)));
+      else if (r === 'draw') {
+        const end = toNat(local(e));
+        const start = b?.[0] ?? toNat(p.g.start);
+        if (Math.abs(end[0] - start[0]) >= MIN_RECT_PX && Math.abs(end[1] - start[1]) >= MIN_RECT_PX) props.current.onDraw?.([start, end]);
+      }
+      if (b) draw();
     };
     /** A cancelled press (e.g. the browser took over the gesture) only clears state; it never places. */
     const onCancel = () => {
       press = undefined;
+      if (band) {
+        band = undefined;
+        draw();
+      }
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();

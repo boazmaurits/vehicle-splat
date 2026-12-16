@@ -159,3 +159,44 @@ describe('endRotatedToRaw', () => {
     }
   });
 });
+
+describe('editorReducer: nose and planes options', () => {
+  it('setWidthScaleTip clamps to 0.5..1 and marks the nose touched', () => {
+    let d = editorReducer(newDraft('t', 'T'), { type: 'setWidthScaleTip', value: 0.65 });
+    expect(d.side.widthScaleTip).toBe(0.65);
+    expect(d.touched.nose).toBe(true);
+    d = editorReducer(d, { type: 'setWidthScaleTip', value: 0.2 });
+    expect(d.side.widthScaleTip).toBe(0.5);
+    d = editorReducer(d, { type: 'setWidthScaleTip', value: 3 });
+    expect(d.side.widthScaleTip).toBe(1);
+    const same = editorReducer(d, { type: 'setWidthScaleTip', value: Number.NaN });
+    expect(same).toBe(d);
+  });
+
+  it('setRearNoseSame toggles the rear cab and marks the nose touched', () => {
+    const d = editorReducer(newDraft('t', 'T'), { type: 'setRearNoseSame', on: false });
+    expect(d.side.rearNoseSameAsFront).toBe(false);
+    expect(d.touched.nose).toBe(true);
+  });
+
+  it('setRearSame toggles the rear planes without touching anything', () => {
+    const d0 = newDraft('t', 'T');
+    const d = editorReducer(d0, { type: 'setRearSame', on: false });
+    expect(d.rearSameAsFront).toBe(false);
+    expect(d.touched).toEqual(d0.touched);
+  });
+
+  it('setSignSize changes cols/rows of a drawn sign only, with positive integers', () => {
+    const d0 = editorReducer(newDraft('t', 'T'), { type: 'setRect', key: 'sign', rect: [[0, 0], [10, 5]] });
+    const d = editorReducer(d0, { type: 'setSignSize', key: 'sign', cols: 96, rows: 8 });
+    expect(d.front.sign).toEqual({ rect: [[0, 0], [10, 5]], cols: 96, rows: 8 });
+    expect(editorReducer(d, { type: 'setSignSize', key: 'sign', cols: 0, rows: 8 })).toBe(d);
+    expect(editorReducer(d, { type: 'setSignSize', key: 'sign', cols: 9.5, rows: 8 })).toBe(d);
+    // No side sign drawn yet: nothing to resize.
+    expect(editorReducer(d, { type: 'setSignSize', key: 'sideSign', cols: 50, rows: 8 })).toBe(d);
+    const s = editorReducer(editorReducer(d, { type: 'setRect', key: 'sideSign', rect: [[1, 1], [9, 4]] }), { type: 'setSignSize', key: 'sideSign', cols: 50, rows: 8 });
+    expect(s.side.sideSign).toMatchObject({ cols: 50, rows: 8 });
+    const r = editorReducer(editorReducer(d, { type: 'setRect', key: 'rear:sign', rect: [[1, 1], [9, 4]] }), { type: 'setSignSize', key: 'rear:sign', cols: 64, rows: 12 });
+    expect(r.rear.sign).toMatchObject({ cols: 64, rows: 12 });
+  });
+});

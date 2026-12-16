@@ -47,7 +47,17 @@ export type EditorAction =
   | { type: 'setMirror'; on: boolean }
   | { type: 'setOutline'; view: 'front' | 'rear'; points: Px[] | undefined }
   | { type: 'setNose'; end: 'front' | 'rear'; points: Px[] | undefined }
-  | { type: 'setRect'; key: RectKey; rect: Rect | undefined };
+  | { type: 'setRect'; key: RectKey; rect: Rect | undefined }
+  | { type: 'setWidthScaleTip'; value: number }
+  | { type: 'setRearNoseSame'; on: boolean }
+  | { type: 'setRearSame'; on: boolean }
+  | { type: 'setSignSize'; key: SignKey; cols: number; rows: number };
+
+/** Rectangles that carry a dot resolution. */
+export type SignKey = 'sign' | 'rear:sign' | 'sideSign';
+/** Range of the nose widthScale slider at the tip. */
+export const WIDTH_SCALE_MIN = 0.5;
+export const WIDTH_SCALE_MAX = 1;
 
 const V_KEY = { floor: 'floorV', roof: 'roofV', doorTop: 'doorTopV' } as const;
 
@@ -140,6 +150,26 @@ export function editorReducer(d: TypeDraft, a: EditorAction): TypeDraft {
       const end = d[view];
       const value = g === 'sign' ? a.rect && { cols: FRONT_SIGN_SIZE.cols, rows: FRONT_SIGN_SIZE.rows, ...end.sign, rect: a.rect } : a.rect;
       return { ...d, [view]: withOpt(end, g, value as never), touched };
+    }
+    // Nose options are nose edits: with a base they replace the base noses (touched.nose).
+    case 'setWidthScaleTip': {
+      if (!Number.isFinite(a.value)) return d;
+      const v = Math.min(WIDTH_SCALE_MAX, Math.max(WIDTH_SCALE_MIN, a.value));
+      return { ...d, side: { ...d.side, widthScaleTip: v }, touched: { ...d.touched, nose: true } };
+    }
+    case 'setRearNoseSame':
+      return { ...d, side: { ...d.side, rearNoseSameAsFront: a.on }, touched: { ...d.touched, nose: true } };
+    case 'setRearSame':
+      return { ...d, rearSameAsFront: a.on };
+    case 'setSignSize': {
+      const ok = (n: number) => Number.isInteger(n) && n > 0;
+      if (!ok(a.cols) || !ok(a.rows)) return d;
+      if (a.key === 'sideSign') {
+        return d.side.sideSign ? { ...d, side: { ...d.side, sideSign: { ...d.side.sideSign, cols: a.cols, rows: a.rows } } } : d;
+      }
+      const view = a.key === 'sign' ? 'front' : 'rear';
+      const sign = d[view].sign;
+      return sign ? { ...d, [view]: { ...d[view], sign: { ...sign, cols: a.cols, rows: a.rows } } } : d;
     }
   }
 }

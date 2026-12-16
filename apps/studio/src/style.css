@@ -89,3 +89,12 @@ html, body, #root { margin: 0; height: 100%; background: #14161a; font-family: s
 .ed-start { padding: 18px 24px; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px 28px; align-content: start; }
 .ed-start section { background: #1d2026; border: 1px solid #2c313a; border-radius: 6px; padding: 6px 14px 12px; }
 .ed-conflict { grid-column: 1 / -1; background: #2a2418; border: 1px solid #5a4a20; border-radius: 6px; padding: 10px 14px; }
+.ed-check { display: flex; align-items: center; gap: 6px; margin: 8px 0; cursor: pointer; }
+.ed-range { display: flex; align-items: center; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+.ed-range > span:first-child { flex-basis: 100%; color: #aab1bd; }
+.ed-range input { flex: 1; }
+.ed-ok { color: #81c784; font-size: 12px; margin: 6px 0; line-height: 1.4; }
+.ed-save { display: flex; gap: 6px; flex-wrap: wrap; }
+.ed-check-group { margin-bottom: 4px; }
+.ed-check-view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; border-bottom: 1px solid #262a32; }
+.ed-check-title { position: absolute; left: 10px; bottom: 8px; z-index: 1; background: rgba(16,18,22,0.85); color: #c5cbd5; padding: 3px 8px; border-radius: 4px; font-size: 12px; pointer-events: none; }

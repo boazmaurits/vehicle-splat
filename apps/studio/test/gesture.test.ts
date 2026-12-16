@@ -31,3 +31,24 @@ describe('pointer gesture: a click places, a drag moves', () => {
     expect(gestureUp(g, 'place', false)).toBe('none');
   });
 });
+
+describe('pointer gesture: draw mode (rectangles)', () => {
+  it('a drag on empty space draws instead of panning, and ends as a draw', () => {
+    let g = startGesture([10, 10], false, true);
+    expect(gestureMove(g, [12, 11]).action).toBe('none');
+    const r = gestureMove(g, [40, 30]);
+    expect(r.action).toBe('draw');
+    g = r.g;
+    expect(gestureUp(g, 'draw', true)).toBe('draw');
+  });
+  it('a guide hit still wins in draw mode: the corner handle is dragged', () => {
+    const r = gestureMove(startGesture([10, 10], true, true), [40, 30]);
+    expect(r.action).toBe('drag');
+    expect(gestureUp(r.g, 'draw', true)).toBe('none');
+  });
+  it('a click in draw mode does nothing; without an image nothing is drawn', () => {
+    expect(gestureUp(startGesture([10, 10], false, true), 'draw', true)).toBe('none');
+    const r = gestureMove(startGesture([10, 10], false, true), [40, 30]);
+    expect(gestureUp(r.g, 'draw', false)).toBe('none');
+  });
+});
