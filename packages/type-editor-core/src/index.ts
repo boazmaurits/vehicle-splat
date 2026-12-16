@@ -5,3 +5,5 @@ export * from './layout';
 export * from './shape';
 export * from './planes';
 export * from './derive';
+export * from './inverse';
+export * from './checks';

@@ -1,0 +1,192 @@
+import { gvb15g, validateType, type LightDef, type NoseDef, type VehicleType } from '@vs/vehicle-type';
+import { describe, expect, it } from 'vitest';
+import type { FrontCalib, SideCalib } from '../src/draft';
+import { draftToType } from '../src/derive';
+import { draftFromType } from '../src/inverse';
+
+const SIDE: SideCalib = { front: [52, 966], rear: [2530, 966], rail: [[400, 966], [2100, 966]] };
+const SIDE_FLIPPED: SideCalib = { front: [2530, 966], rear: [52, 966], rail: [[400, 966], [2100, 966]] };
+const SIDE_TILTED: SideCalib = { front: [52, 940], rear: [2530, 1030], rail: [[400, 966], [2100, 1028]] };
+const FRONT: FrontCalib = { left: [200, 1000], right: [1400, 1000], rail: [[200, 1000], [1400, 1000]] };
+const FRONT_TILTED: FrontCalib = { left: [210, 990], right: [1390, 1030], rail: [[200, 1000], [1400, 1041]] };
+const IMAGES = { side: { key: 's', width: 2576, height: 1200, name: 'side.png' } };
+
+const isDoor = (l: LightDef) => l.name === 'door';
+
+/** Deep compare with a numeric tolerance. */
+function expectClose(a: unknown, b: unknown, tol: number, path = '$'): void {
+  if (typeof a === 'number' && typeof b === 'number') {
+    if (Math.abs(a - b) > tol) throw new Error(`${path}: ${a} vs ${b}`);
+    return;
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    expect(a.length, path).toBe(b.length);
+    a.forEach((x, i) => expectClose(x, b[i], tol, `${path}[${i}]`));
+    return;
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    expect(Object.keys(a).sort(), path).toEqual(Object.keys(b).sort());
+    for (const k of Object.keys(a)) expectClose((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], tol, `${path}.${k}`);
+    return;
+  }
+  expect(a, path).toEqual(b);
+}
+
+/** Guided fields within 1 mm, passthrough fields exactly. */
+function expectRoundTrip(t: VehicleType, side: SideCalib = SIDE, front: FrontCalib = FRONT) {
+  const { type, warnings, ok } = draftToType(draftFromType(t, side, front, IMAGES));
+  expect(warnings).toEqual([]);
+  expect(ok).toBe(true);
+  expectClose(type, t, 1e-3);
+  expect(type.crossSection).toEqual(t.crossSection);
+  expect(type.sections.map((s) => s.nose)).toEqual(t.sections.map((s) => s.nose));
+  type.sections.forEach((s, i) => {
+    const b = t.sections[i];
+    expect(s.lights.filter((l) => !isDoor(l))).toEqual(b.lights.filter((l) => !isDoor(l)));
+    expect(s.signs).toEqual(b.signs);
+    expect(s.fleetNumbers).toEqual(b.fleetNumbers);
+    expect(s.lights.map((l) => l.color)).toEqual(b.lights.map((l) => l.color));
+  });
+  return type;
+}
+
+/** gvb15g with every default changed: id, name, length, width, floor height, tip widthScale, sign size. */
+function variant(): VehicleType {
+  const t = structuredClone(gvb15g);
+  t.id = 'test-variant';
+  t.name = 'Test variant';
+  t.specs = { length: 31, width: 2.5, floorHeight: 0.35, height: 3.5 };
+  t.sections[2].length += 1;
+  t.crossSection = t.crossSection.map(([z, y]) => [(z * 2.5) / 2.4, (y * 3.5) / 3.6]);
+  const nose: NoseDef = { length: 2.0, stations: [{ t: 0, widthScale: 1, heightScale: 1 }, { t: 0.6, widthScale: 0.9, heightScale: 0.97 }, { t: 1, widthScale: 0.7, heightScale: 0.9 }] };
+  t.sections[0].nose = nose;
+  t.sections[4].nose = structuredClone(nose);
+  for (const s of t.sections) {
+    for (const d of s.doors) d.height = 2.1;
+    for (const l of s.lights) {
+      if (isDoor(l)) l.position = [l.position[0], 0.35 + 2.1 + 0.15, l.side === 'R' ? 1.25 : -1.25];
+    }
+    for (const g of s.signs) {
+      if (g.side === 'front' || g.side === 'rear') Object.assign(g, { cols: 96, rows: 8 });
+      else g.position = [g.position[0], g.position[1], g.side === 'R' ? 1.25 : -1.25];
+    }
+  }
+  expect(validateType(t).ok).toBe(true);
+  return t;
+}
+
+describe('draftFromType', () => {
+  it('round-trip: draftToType(draftFromType(gvb15g, ...)) equals gvb15g within 1 mm on guided fields and exactly on passthrough fields', () => {
+    expectRoundTrip(gvb15g);
+  });
+
+  it('round-trip works with front on the right of the side image', () => {
+    expectRoundTrip(gvb15g, SIDE_FLIPPED);
+  });
+
+  it('round-trip works with tilted side and front images', () => {
+    expectRoundTrip(gvb15g, SIDE_TILTED, FRONT_TILTED);
+  });
+
+  it('round-trip keeps non-default specs, id and name', () => {
+    expectRoundTrip(variant());
+    expectRoundTrip(variant(), SIDE_TILTED, FRONT_TILTED);
+  });
+
+  it('fills the draft: base, known values, calibrations, images and way-B defaults', () => {
+    const t = variant();
+    const d = draftFromType(t, SIDE, FRONT, IMAGES);
+    expect(d.base).toEqual(t);
+    expect(d.base).not.toBe(t);
+    expect([d.id, d.name]).toEqual(['test-variant', 'Test variant']);
+    expect(d.known).toEqual({ length: 31, width: 2.5, floorHeight: 0.35 });
+    expect(d.sideCalib).toEqual(SIDE);
+    expect(d.frontCalib).toEqual(FRONT);
+    expect(d.images).toEqual(IMAGES);
+    expect(d.touched).toEqual({ outline: false, nose: false, planes: [] });
+    expect(d.rearSameAsFront).toBe(true);
+    expect(d.side.shownSide).toBe('R');
+    expect(d.side.mirrorSides).toBe(true);
+    expect(d.side.rearNoseSameAsFront).toBe(true);
+    expect(d.side.widthScaleTip).toBe(0.7);
+    expect(d.side.joints).toHaveLength(4);
+    expect(d.side.doors).toHaveLength(4);
+    expect(d.side.doors.every((x) => x.leavesOverride === undefined)).toBe(true);
+    expect(d.side.bogies).toHaveLength(3);
+    expect(d.side.pantograph).toBeDefined();
+    expect(d.front.outline).toHaveLength(t.crossSection.length);
+    expect(d.front.sign).toMatchObject({ cols: 96, rows: 8 });
+    expect(d.side.sideSign).toMatchObject({ cols: 84, rows: 16 });
+    expect(d.front.headlight && d.front.indicator && d.front.fleet).toBeTruthy();
+    expect(d.rear).toEqual({});
+  });
+
+  it('re-deriving from the placed guides (all touched) reproduces outline, nose and front planes', () => {
+    for (const [side, front] of [[SIDE, FRONT], [SIDE_TILTED, FRONT_TILTED]] as const) {
+      const t = variant();
+      // A distinct rear nose, to check both nose directions.
+      t.sections[4].nose = { length: 1.8, stations: [{ t: 0, widthScale: 1, heightScale: 1 }, { t: 1, widthScale: 0.7, heightScale: 0.85 }] };
+      const d = draftFromType(t, side, front, IMAGES);
+      expect(d.side.rearNoseSameAsFront).toBe(false);
+      d.touched = { outline: true, nose: true, planes: ['headlight', 'indicator', 'sign', 'fleet', 'sideSign'] };
+      const { type, warnings, ok } = draftToType(d);
+      expect(ok).toBe(true);
+      expect(warnings).toEqual([]);
+      expectClose(type.crossSection, t.crossSection, 1e-6);
+      for (const i of [0, 4]) {
+        const a = type.sections[i].nose!;
+        const b = t.sections[i].nose!;
+        expectClose(a.length, b.length, 1e-6);
+        expectClose(a.stations.map((s) => [s.t, s.heightScale]), b.stations.map((s) => [s.t, s.heightScale]), 1e-6);
+        expect(a.stations[a.stations.length - 1].widthScale).toBe(0.7);
+      }
+      // Front planes: y, z and size come back (x snaps to the section end).
+      const yzs = (ps: { position: number[]; size: number[] }[]) => ps.map((p) => [p.position[1], p.position[2], ...p.size]);
+      const s0 = type.sections[0];
+      const b0 = t.sections[0];
+      expectClose(yzs(s0.lights.filter((l) => !isDoor(l))), yzs(b0.lights.filter((l) => !isDoor(l))), 1e-6);
+      expectClose(yzs(s0.signs), yzs(b0.signs), 1e-6);
+      expectClose(yzs(s0.fleetNumbers), yzs(b0.fleetNumbers), 1e-6);
+      expect(s0.signs.map((s) => [s.id, s.cols, s.rows])).toEqual([['front', 96, 8]]);
+      expectClose(type.sections[2].signs, t.sections[2].signs, 1e-6);
+    }
+  });
+
+  it('sets leavesOverride only where the width rule disagrees with the type', () => {
+    const t = structuredClone(gvb15g);
+    for (const dr of t.sections[1].doors) dr.leaves = 1; // 1.45 m single-leaf
+    const d = draftFromType(t, SIDE, FRONT, IMAGES);
+    expect(d.side.doors.map((x) => x.leavesOverride)).toEqual([undefined, 1, undefined, undefined]);
+    expectRoundTrip(t);
+  });
+
+  it('mirrorSides is false when a door has no twin on the other side', () => {
+    const t = structuredClone(gvb15g);
+    for (const s of t.sections) {
+      s.doors = s.doors.filter((x) => x.side === 'R');
+      s.lights = s.lights.filter((l) => !isDoor(l) || l.side === 'R');
+    }
+    const d = draftFromType(t, SIDE, FRONT, IMAGES);
+    expect(d.side.mirrorSides).toBe(false);
+    expectRoundTrip(t);
+  });
+
+  it('a type without nose, pantograph, signs, fleet numbers or end lights gives no such guides', () => {
+    const t = structuredClone(gvb15g);
+    for (const s of t.sections) {
+      delete s.nose;
+      delete s.pantograph;
+      s.signs = [];
+      s.fleetNumbers = [];
+      s.lights = s.lights.filter(isDoor);
+    }
+    const d = draftFromType(t, SIDE, FRONT, IMAGES);
+    expect(d.side.noseFront).toBeUndefined();
+    expect(d.side.noseRear).toBeUndefined();
+    expect(d.side.pantograph).toBeUndefined();
+    expect(d.side.widthScaleTip).toBe(0.8);
+    expect(d.side.sideSign).toBeUndefined();
+    expect(d.front.headlight ?? d.front.indicator ?? d.front.sign ?? d.front.fleet).toBeUndefined();
+    expectRoundTrip(t);
+  });
+});
