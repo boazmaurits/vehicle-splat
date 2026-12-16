@@ -40,6 +40,8 @@ export const DEFAULT_HEIGHT = 3.4;
 export const DEFAULT_DOOR_HEIGHT = 2.0;
 /** Below this, a measured value equals the base value (float noise). */
 const SAME = 1e-6;
+/** The schema's width/height tolerance for the cross-section. */
+const SCHEMA_EPS = 0.001;
 
 const DEFAULT_COLOR: Record<LightName, string> = {
   headlights: LIGHT_COLORS.headlight,
@@ -138,8 +140,13 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
     }
   }
   if (!crossSection) {
-    if (base) crossSection = fit(base.crossSection, W, height);
-    else {
+    if (base) {
+      const fitted = fit(base.crossSection, W, height);
+      crossSection = fitted.cs;
+      if (fitted.rescaled) {
+        warn('outline-rescaled', 'front', `The base cross-section was rescaled to the measured width ${W} m and height ${height.toFixed(3)} m.`);
+      }
+    } else {
       crossSection = DEFAULT_CROSS_SECTION(W, height, F);
       if (!outlineV) warn('missing-step', 'front', 'Outline is not clicked on the front image; using a default box cross-section.');
     }
@@ -194,6 +201,11 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
   const missingPlane = (message: string) => {
     if (!useBase) warn('missing-step', 'planes', message);
   };
+  // With a base, a regenerated sign keeps the base sign's id and dot resolution for its side.
+  const signMeta = (side: PlaneDef['side'], g: { cols: number; rows: number }, id: string = side) => {
+    const b = base?.sections.flatMap((s) => s.signs).find((s) => s.side === side);
+    return b ? { id: b.id, cols: b.cols, rows: b.rows } : { id, cols: g.cols, rows: g.rows };
+  };
   const x0 = lengths[0] / 2;
   const xL = -lengths[last] / 2;
   const rs = d.rearSameAsFront;
@@ -214,8 +226,12 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
     } else missingPlane('Indicator rectangle is not drawn on the front image.');
     if (g.sign) {
       const r = endRect(ff, g.sign.rect);
-      bucket('sign', 0).signs.push(endSign('front', x0, r.z, r, 'front', g.sign.cols, g.sign.rows));
-      if (rs) bucket('sign', last).signs.push(endSign('rear', xL, -r.z, r, 'rear', g.sign.cols, g.sign.rows));
+      const fm = signMeta('front', g.sign);
+      bucket('sign', 0).signs.push(endSign(fm.id, x0, r.z, r, 'front', fm.cols, fm.rows));
+      if (rs) {
+        const rm = signMeta('rear', g.sign);
+        bucket('sign', last).signs.push(endSign(rm.id, xL, -r.z, r, 'rear', rm.cols, rm.rows));
+      }
     } else missingPlane('Destination sign rectangle is not drawn on the front image.');
     if (g.fleet) {
       const r = endRect(ff, g.fleet);
@@ -236,7 +252,8 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
       else missingPlane('Brake light rectangle is not drawn on the rear image.');
       if (g.sign) {
         const r = endRect(rf, g.sign.rect);
-        bucket('rear:sign', last).signs.push(endSign('rear', xL, r.z, r, 'rear', g.sign.cols, g.sign.rows));
+        const rm = signMeta('rear', g.sign);
+        bucket('rear:sign', last).signs.push(endSign(rm.id, xL, r.z, r, 'rear', rm.cols, rm.rows));
       } else missingPlane('Destination sign rectangle is not drawn on the rear image.');
       if (g.fleet) {
         const r = endRect(rf, g.fleet);
@@ -259,10 +276,11 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
     const shown = d.side.shownSide;
     const sides = d.side.mirrorSides ? (['L', 'R'] as const) : ([shown] as const);
     for (const side of sides) {
+      const m = signMeta(side, d.side.sideSign, `side_${side}`);
       bucket('sideSign', i).signs.push({
-        id: `side_${side}`,
-        cols: d.side.sideSign.cols,
-        rows: d.side.sideSign.rows,
+        id: m.id,
+        cols: m.cols,
+        rows: m.rows,
         position: [r.x - centres[i], r.y, side === 'R' ? W / 2 : -W / 2],
         size: [r.w, r.h],
         side,
@@ -274,7 +292,19 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
   for (let i = 0; i < n; i++) bucket('door', i).lights.push(...doorLights(doorsOf(i), F, W, colorOf('door')));
 
   // ---- Assemble sections.
-  const replaced = (k: GroupKey) => k === 'door' || (k !== 'other' && (!useBase || touched.has(k)));
+  // A touched group that produced no planes (rectangle not drawn, image not calibrated) keeps
+  // the base group rather than dropping it.
+  const groups: GroupKey[] = ['headlight', 'indicator', 'sign', 'fleet', 'sideSign'];
+  if (!rs) groups.push('rear:headlight', 'rear:indicator', 'rear:sign', 'rear:fleet');
+  const fromDraft = new Set<GroupKey>();
+  for (const k of groups) {
+    if (!useBase) fromDraft.add(k);
+    else if (touched.has(k)) {
+      if (draft.has(k)) fromDraft.add(k);
+      else warn('missing-step', 'planes', `${GROUP_LABEL[k]} was edited but has nothing to measure from; the base type's planes are kept.`);
+    }
+  }
+  const replaced = (k: GroupKey) => k === 'door' || fromDraft.has(k);
   const sections: SectionDef[] = secs.map((s, i) => {
     const b = useBase ? base!.sections[i] : undefined;
     const draftFor = <K extends keyof Bucket>(key: K) => (k: GroupKey) => (draft.get(k)?.[i][key] ?? []) as Bucket[K];
@@ -324,10 +354,27 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
   return { type, warnings, ok: v.ok };
 }
 
-/** The base outline, rescaled only when the width or height changed. */
-function fit(cs: Vec2[], width: number, height: number): Vec2[] {
+const GROUP_LABEL: Record<GroupKey, string> = {
+  headlight: 'Headlight rectangle',
+  indicator: 'Indicator rectangle',
+  sign: 'Destination sign rectangle',
+  fleet: 'Fleet number rectangle',
+  'rear:headlight': 'Tail light rectangle',
+  'rear:indicator': 'Brake light rectangle',
+  'rear:sign': 'Rear destination sign rectangle',
+  'rear:fleet': 'Rear fleet number rectangle',
+  sideSign: 'Side sign rectangle',
+  door: 'Door lights',
+  other: 'Other planes',
+};
+
+/**
+ * The base outline, kept unchanged while it still passes the schema for this width and height
+ * (the same check as validation); otherwise rescaled to them.
+ */
+function fit(cs: Vec2[], width: number, height: number): { cs: Vec2[]; rescaled: boolean } {
   const maxZ = Math.max(...cs.map((p) => p[0]));
   const maxY = Math.max(...cs.map((p) => p[1]));
-  if (Math.abs(2 * maxZ - width) <= SAME && Math.abs(maxY - height) <= SAME) return cs;
-  return normalise(cs, width, height);
+  if (Math.abs(2 * maxZ - width) <= SCHEMA_EPS && Math.abs(maxY - height) <= SCHEMA_EPS) return { cs, rescaled: false };
+  return { cs: normalise(cs, width, height), rescaled: true };
 }

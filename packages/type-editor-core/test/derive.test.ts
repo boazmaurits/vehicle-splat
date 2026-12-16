@@ -1,6 +1,6 @@
 import { gvb15g, sectionOffsets, validateType, type LightDef, type VehicleType } from '@vs/vehicle-type';
 import { describe, expect, it } from 'vitest';
-import { endFrame } from '../src/calibrate';
+import { endFrame, sideFrame } from '../src/calibrate';
 import { DEFAULT_CROSS_SECTION, crossSectionFrom, noseFrom } from '../src/shape';
 import { draftToType } from '../src/derive';
 import { LIGHT_COLORS } from '../src/defaults';
@@ -201,9 +201,11 @@ describe('draftToType', () => {
     const d = gvb15gSideFixture();
     d.base = gvb15g;
     const { type, warnings, ok } = draftToType(d);
-    expect(warnings.filter((w) => w.code !== 'floor-mismatch')).toEqual([]);
+    // height is guided (3.6077): the base outline no longer fits the schema, so it is rescaled (and says so)
+    expect(warnings.filter((w) => w.code !== 'floor-mismatch')).toEqual([
+      expect.objectContaining({ code: 'outline-rescaled', step: 'front' }),
+    ]);
     expect(ok).toBe(true);
-    // height is guided (3.6077): the base outline is rescaled to it
     near(Math.max(...type.crossSection.map((p) => p[1])), type.specs.height);
     near(Math.max(...type.crossSection.map((p) => p[0])), 1.2);
     const rs = type.sections[4].signs[0];
@@ -290,5 +292,64 @@ describe('draftToType', () => {
     expectClose(t.jointGap, gvb15g.jointGap);
     expectClose(t.sections.map((s) => s.doors), gvb15g.sections.map((s) => s.doors));
     expectClose(sectionOffsets(t), sectionOffsets(gvb15g));
+  });
+
+  it('base outline is kept unchanged when the derived height is within the schema tolerance (1 mm)', () => {
+    const d = gvb15gExactSideDraft();
+    d.base = gvb15g;
+    const f = sideFrame(d.sideCalib!, 30);
+    d.side.roofV = f.toPx(0, 3.6005)[1];
+    const { type, warnings, ok } = draftToType(d);
+    near(type.specs.height, 3.6005, 1e-9);
+    expect(type.crossSection).toEqual(gvb15g.crossSection);
+    expect(warnings).toEqual([]);
+    expect(ok).toBe(true);
+  });
+
+  it('touched sign groups reuse the base sign ids and cols/rows per side', () => {
+    const base = structuredClone(gvb15g);
+    const rename = (side: string, id: string, cols: number, rows: number) => {
+      for (const s of base.sections) for (const g of s.signs) if (g.side === side) Object.assign(g, { id, cols, rows });
+    };
+    rename('front', 'dest-front', 96, 8);
+    rename('rear', 'dest-rear', 80, 12);
+    rename('L', 'line-left', 60, 10);
+    rename('R', 'line-right', 64, 11);
+    const d = withGvb15gEndClicks(gvb15gExactSideDraft());
+    d.base = base;
+    d.touched.planes = ['sign', 'sideSign'];
+    const { type, warnings, ok } = draftToType(d);
+    expect(ok).toBe(true);
+    expect(warnings).toEqual([]);
+    const ids = (i: number) => type.sections[i].signs.map((s) => [s.id, s.cols, s.rows, s.side]);
+    expect(ids(0)).toEqual([['dest-front', 96, 8, 'front']]);
+    expect(ids(4)).toEqual([['dest-rear', 80, 12, 'rear']]);
+    expect(ids(2)).toEqual([['line-left', 60, 10, 'L'], ['line-right', 64, 11, 'R']]);
+  });
+
+  it('a touched group without draft planes falls back to the base group with a missing-step warning', () => {
+    const d = withGvb15gEndClicks(gvb15gExactSideDraft());
+    d.base = gvb15g;
+    d.front.fleet = undefined;
+    d.side.sideSign = undefined;
+    d.touched.planes = ['fleet', 'sideSign'];
+    const { type, warnings, ok } = draftToType(d);
+    expect(ok).toBe(true);
+    type.sections.forEach((s, i) => {
+      expect(s.fleetNumbers).toEqual(gvb15g.sections[i].fleetNumbers);
+      expect(s.signs).toEqual(gvb15g.sections[i].signs);
+    });
+    expect(warnings).toHaveLength(2);
+    expect(warnings.every((w) => w.code === 'missing-step' && w.step === 'planes')).toBe(true);
+  });
+
+  it('touched groups fall back to the base when the front image is not calibrated', () => {
+    const d = gvb15gExactSideDraft();
+    d.base = gvb15g;
+    d.touched.planes = ['headlight'];
+    const { type, warnings, ok } = draftToType(d);
+    expect(ok).toBe(true);
+    type.sections.forEach((s, i) => expect(s.lights.filter((l) => !isDoor(l))).toEqual(gvb15g.sections[i].lights.filter((l) => !isDoor(l))));
+    expect(warnings).toEqual([expect.objectContaining({ code: 'missing-step', step: 'planes' })]);
   });
 });

@@ -4,7 +4,7 @@ import { DOUBLE_DOOR_MIN, WARN_TOL } from './defaults';
 import type { TypeDraft } from './draft';
 
 export interface Warning {
-  code: 'floor-mismatch' | 'roof-mismatch' | 'gap-spread' | 'bogie-under-joint' | 'missing-step' | 'rig' | 'validation';
+  code: 'floor-mismatch' | 'roof-mismatch' | 'gap-spread' | 'bogie-under-joint' | 'missing-step' | 'outline-rescaled' | 'rig' | 'validation';
   step: 'side' | 'layout' | 'front' | 'nose' | 'planes' | 'check';
   message: string;
 }
