@@ -272,7 +272,7 @@ describe('draftToType', () => {
   it('roof-mismatch when the front roof differs by 5 cm', () => {
     const roofed = (dy: number): [number, number][] => gvb15g.crossSection.map(([z, y]) => [z, y === 3.6 ? y + dy : y]);
     const d = withGvb15gEndClicks(gvb15gExactSideDraft(), roofed(0.05));
-    expect(draftToType(d).warnings).toContainEqual(expect.objectContaining({ code: 'roof-mismatch' }));
+    expect(draftToType(d).warnings).toContainEqual(expect.objectContaining({ code: 'roof-mismatch', step: 'front' }));
     const ok = withGvb15gEndClicks(gvb15gExactSideDraft(), roofed(0.01));
     expect(draftToType(ok).warnings.some((w) => w.code === 'roof-mismatch')).toBe(false);
   });

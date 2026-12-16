@@ -12,6 +12,7 @@ import {
 import { endFrame, sideFrame } from './calibrate';
 import { LIGHT_COLORS, WARN_TOL } from './defaults';
 import type { Px, TypeDraft } from './draft';
+import { rigIssue, validationIssue } from './issues';
 import { deriveLayout, type Layout, type Warning } from './layout';
 import {
   FLEET_ORDER,
@@ -236,7 +237,7 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
     if (Math.abs(roof - layout.height) > WARN_TOL) {
       warn(
         'roof-mismatch',
-        'check',
+        'front',
         `Roof on the front image measures ${roof.toFixed(3)} m but ${layout.height.toFixed(3)} m on the side image.`,
       );
     }
@@ -425,10 +426,10 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
   // ---- Checks.
   const v = validateType(type);
   if (!v.ok) {
-    for (const issue of v.issues) warn('validation', 'check', issue.path ? `${issue.path}: ${issue.message}` : issue.message);
+    for (const issue of v.issues) warnings.push(validationIssue(issue.path, issue.message));
   } else {
     try {
-      for (const msg of buildRigWithReport(type).warnings) warn('rig', 'check', msg);
+      for (const msg of buildRigWithReport(type).warnings) warnings.push(rigIssue(msg));
     } catch (e) {
       warn('rig', 'check', `Rig build failed: ${errText(e)}`);
     }

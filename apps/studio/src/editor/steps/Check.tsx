@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react';
-import { issuesByStep, type Warning } from '@vs/type-editor-core';
 import { exportDraftFile, saveType, typeFileBlob } from '../../storage';
 import { ImageCanvas, type Guide } from '../ImageCanvas';
 import { useStoredImage } from '../images';
 import { useOverlayGuide, useRigEdges } from '../Overlay';
-import { STEPS } from '../StepList';
+import { issueRows, saveGate } from '../checkModel';
 import { StepLayout, type StepProps } from './shared';
 
 function download(blob: Blob, name: string) {
@@ -42,7 +41,8 @@ export function CheckStep({ draft, derived, goto }: StepProps) {
   const sideGuide = useOverlayGuide(edges, draft, 'side', opacity);
   const frontGuide = useOverlayGuide(edges, draft, 'front', opacity);
   const rearGuide = useOverlayGuide(showRear ? edges : undefined, draft, 'rear', opacity);
-  const groups = (Object.entries(issuesByStep(derived.warnings)) as [Warning['step'], Warning[]][]).filter(([, w]) => w.length);
+  const groups = issueRows(derived.warnings);
+  const gate = saveGate(derived, busy);
   const t = derived.type;
 
   const run = async (f: () => Promise<string>) => {
@@ -71,13 +71,13 @@ export function CheckStep({ draft, derived, goto }: StepProps) {
           {rigError && <div className="ed-error">No outline: the rig could not be built ({rigError}).</div>}
           <div className="ed-field">
             <h3>{derived.ok ? 'Valid type' : 'Not valid yet'}{groups.length ? ` · ${derived.warnings.length} issue${derived.warnings.length === 1 ? '' : 's'}` : ' · no issues'}</h3>
-            {groups.map(([s, ws]) => (
+            {groups.map(({ step: s, label, items }) => (
               <div key={s} className="ed-check-group">
-                <button className="link" onClick={() => goto(s)} data-testid={`issue-step-${s}`}>{STEPS.find((x) => x.id === s)?.label}</button>
+                <button className="link" onClick={() => goto(s)} data-testid={`issue-step-${s}`}>{label}</button>
                 <ul className="ed-issues">
-                  {ws.map((w, k) => (
+                  {items.map((w, k) => (
                     <li key={k}>
-                      <button className="link issue" onClick={() => goto(s)} title="Open this step">{w.message}</button>
+                      <button className="link issue" onClick={() => goto(w.step)} title="Open this step">{w.message}</button>
                     </li>
                   ))}
                 </ul>
@@ -86,9 +86,9 @@ export function CheckStep({ draft, derived, goto }: StepProps) {
           </div>
           <div className="ed-field ed-save">
             <button
-              disabled={!derived.ok || !t || busy}
+              disabled={!gate.enabled}
               data-testid="download-type"
-              title={derived.ok ? undefined : 'Fix the validation errors first'}
+              title={gate.reason}
               onClick={() => run(async () => {
                 download(typeFileBlob(t!), `${draft.id}.vehicle-type.json`);
                 return `Downloaded ${draft.id}.vehicle-type.json.`;
@@ -97,7 +97,8 @@ export function CheckStep({ draft, derived, goto }: StepProps) {
               Download type
             </button>
             <button
-              disabled={!derived.ok || !t || busy}
+              disabled={!gate.enabled}
+              title={gate.reason}
               data-testid="save-browser"
               onClick={() => run(async () => {
                 await saveType(t!);

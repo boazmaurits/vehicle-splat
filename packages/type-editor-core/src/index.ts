@@ -8,3 +8,4 @@ export * from './derive';
 export * from './inverse';
 export * from './checks';
 export * from './overlay';
+export * from './issues';
