@@ -3,6 +3,9 @@ import { endFrame, sideFrame } from './calibrate';
 import { DEFAULT_NOSE_WIDTH_SCALE_TIP, DOUBLE_DOOR_MIN } from './defaults';
 import { newDraft, type DoorGuide, type FrontCalib, type Px, type Rect, type SideCalib, type TypeDraft } from './draft';
 
+/** Doors closer than this (m) count as mirror twins. */
+const TWIN_EPS = 1e-6;
+
 /**
  * Way B: an existing type plus the two calibrations -> a draft with every guide placed from the
  * type's numbers, so it can be checked over the images. The type becomes the draft's base and
@@ -12,13 +15,16 @@ import { newDraft, type DoorGuide, type FrontCalib, type Px, type Rect, type Sid
  * Coordinates are unrounded image pixels. As in `deriveLayout`, the scalar side guides (joints,
  * doors, bogies, pantograph, floor/roof/door-top lines) are measured on the tilt-corrected
  * image; point guides (nose, outline, rectangles) are raw image pixels.
+ *
+ * Doors are placed for the shown side (by default a side that has doors, 'R' first). When the
+ * sides are not mirror images, `draftToType` passes the other side's doors through from the base.
  */
 export function draftFromType(
   type: VehicleType,
   sideCalib: SideCalib,
   frontCalib: FrontCalib,
   images: TypeDraft['images'],
-  shownSide: 'L' | 'R' = 'R',
+  shownSideArg?: 'L' | 'R',
 ): TypeDraft {
   const { length: L, width: W, floorHeight: F, height: H } = type.specs;
   const sf = sideFrame(sideCalib, L);
@@ -28,6 +34,9 @@ export function draftFromType(
   const secs = type.sections;
   const off = sectionOffsets(type);
   const last = secs.length - 1;
+  // Default shown side: one that has doors, 'R' when it has any.
+  const allDoors = secs.flatMap((s) => s.doors);
+  const shownSide = shownSideArg ?? (allDoors.some((x) => x.side === 'R') || !allDoors.length ? 'R' : 'L');
 
   const joints: [number, number][] = [];
   for (let i = 0; i < last; i++) {
@@ -46,12 +55,14 @@ export function draftFromType(
   );
   const mirrorSides = secs.every((s) =>
     s.doors.every((dr) =>
-      s.doors.some((o) => o.side !== dr.side && o.x === dr.x && o.width === dr.width && o.leaves === dr.leaves),
+      s.doors.some(
+        (o) => o.side !== dr.side && Math.abs(o.x - dr.x) <= TWIN_EPS && Math.abs(o.width - dr.width) <= TWIN_EPS && o.leaves === dr.leaves,
+      ),
     ),
   );
   const bogies = secs.flatMap((s, i) => s.runningGear.map((g) => u(off[i] + g.x)));
   const pi = secs.findIndex((s) => s.pantograph);
-  const firstDoor = secs.flatMap((s) => s.doors)[0];
+  const firstDoor = allDoors[0];
 
   // Nose roofline: t = 0 innermost, t = 1 at the tip (the vehicle end), as `noseFrom` reads it.
   const nosePts = (n: NoseDef | undefined, atFront: boolean): Px[] | undefined =>

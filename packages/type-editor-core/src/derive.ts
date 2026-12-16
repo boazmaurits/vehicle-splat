@@ -114,6 +114,39 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
     const h = doorH;
     doorsOf = (i) => secs[i].doors.map((dr) => ({ ...dr, height: h }));
   }
+  if (fromLayout && base) {
+    // Door ids are not guided: reuse the base id for the same section, side and front-to-rear
+    // order. The side image shows one side; without mirroring, the other side's base doors pass
+    // through unchanged (only when the sections still match).
+    const sameSections = base.sections.length === n;
+    const other = d.side.shownSide === 'R' ? 'L' : 'R';
+    const byX = (a: DoorDef, b: DoorDef) => b.x - a.x;
+    const keepOther = !d.side.mirrorSides;
+    if (keepOther && !sameSections) {
+      const dropped = base.sections.flatMap((s) => s.doors.filter((x) => x.side === other).map((x) => x.id));
+      if (dropped.length) {
+        warn('missing-step', 'layout', `The base type's ${other}-side doors (${dropped.join(', ')}) were dropped because the section count changed.`);
+      }
+    }
+    const measured = doorsOf;
+    doorsOf = (i) => {
+      const ds = measured(i);
+      if (!sameSections) return ds;
+      const bd = base.sections[i].doors;
+      const ids = new Map<DoorDef, string>();
+      for (const side of ['L', 'R'] as const) {
+        const bs = bd.filter((x) => x.side === side).sort(byX);
+        ds.filter((x) => x.side === side).sort(byX).forEach((x, k) => {
+          if (bs[k]) ids.set(x, bs[k].id);
+        });
+      }
+      const out = ds.map((x) => (ids.has(x) ? { ...x, id: ids.get(x)! } : x));
+      if (!keepOther) return out;
+      // Merge front to rear, L before R at the same x (within float noise; the layout's order).
+      const side = (x: DoorDef) => (x.side === 'L' ? 0 : 1);
+      return [...out, ...bd.filter((x) => x.side === other)].sort((a, b) => (Math.abs(a.x - b.x) > SAME ? b.x - a.x : side(a) - side(b)));
+    };
+  }
 
   // Per-section passthrough needs matching sections.
   const useBase = !!base && base.sections.length === n;

@@ -352,4 +352,30 @@ describe('draftToType', () => {
     type.sections.forEach((s, i) => expect(s.lights.filter((l) => !isDoor(l))).toEqual(gvb15g.sections[i].lights.filter((l) => !isDoor(l))));
     expect(warnings).toEqual([expect.objectContaining({ code: 'missing-step', step: 'planes' })]);
   });
+
+  it('mirrorSides false with a changed section count warns about the dropped other-side doors', () => {
+    const d = gvb15gExactSideDraft();
+    d.base = gvb15g;
+    d.side.mirrorSides = false;
+    d.side.joints = d.side.joints.slice(0, 2);
+    d.side.bogies = d.side.bogies.slice(0, 1);
+    d.side.pantograph = undefined;
+    d.side.doors = d.side.doors.slice(0, 2);
+    const { type, warnings } = draftToType(d);
+    expect(type.sections.flatMap((s) => s.doors.map((x) => x.side))).toEqual(['R', 'R']);
+    expect(warnings).toContainEqual(
+      expect.objectContaining({ code: 'missing-step', step: 'layout', message: expect.stringMatching(/L1, L2, L3, L4/) }),
+    );
+  });
+
+  it('with a base and matching sections, door ids come from the base by section, side and order', () => {
+    const base = structuredClone(gvb15g);
+    base.sections.forEach((s, i) => s.doors.forEach((x) => (x.id = `d${i}${x.side}`)));
+    const d = gvb15gExactSideDraft();
+    d.base = base;
+    const { type } = draftToType(d);
+    expect(type.sections.map((s) => s.doors.map((x) => x.id))).toEqual(base.sections.map((s) => s.doors.map((x) => x.id)));
+    // without a base: generated ids
+    expect(draftToType(gvb15gExactSideDraft()).type.sections[0].doors.map((x) => x.id)).toEqual(['L1', 'R1']);
+  });
 });

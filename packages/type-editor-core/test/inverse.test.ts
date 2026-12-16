@@ -189,4 +189,49 @@ describe('draftFromType', () => {
     expect(d.front.headlight ?? d.front.indicator ?? d.front.sign ?? d.front.fleet).toBeUndefined();
     expectRoundTrip(t);
   });
+
+  const oneSided = (t: VehicleType, keep: (i: number, side: 'L' | 'R') => boolean) => {
+    t.sections.forEach((s, i) => {
+      s.doors = s.doors.filter((x) => keep(i, x.side));
+      s.lights = s.lights.filter((l) => !isDoor(l) || keep(i, l.side as 'L' | 'R'));
+    });
+    return t;
+  };
+  const doorIds = (t: VehicleType) => t.sections.map((s) => s.doors.map((x) => x.id));
+
+  it('an L-only type round-trips with the default shown side (picks the side that has doors)', () => {
+    const t = oneSided(structuredClone(gvb15g), (_, side) => side === 'L');
+    const d = draftFromType(t, SIDE, FRONT, IMAGES);
+    expect(d.side.shownSide).toBe('L');
+    expect(d.side.doors).toHaveLength(4);
+    const type = expectRoundTrip(t);
+    expect(doorIds(type)).toEqual(doorIds(t));
+    expect(type.sections.flatMap((s) => s.doors)).toHaveLength(4);
+  });
+
+  it('a partly mirrored type round-trips: the base doors of the other side pass through', () => {
+    const t = oneSided(structuredClone(gvb15g), (i, side) => i !== 1 || side === 'R');
+    const d = draftFromType(t, SIDE, FRONT, IMAGES);
+    expect(d.side.shownSide).toBe('R');
+    expect(d.side.mirrorSides).toBe(false);
+    const type = expectRoundTrip(t);
+    expect(type.sections.flatMap((s) => s.doors)).toHaveLength(7);
+    expect(doorIds(type)).toEqual(doorIds(t));
+  });
+
+  it('door ids that do not follow the L1/R1 pattern are kept exactly', () => {
+    const t = structuredClone(gvb15g);
+    t.sections.forEach((s, i) => s.doors.forEach((x, k) => (x.id = `door-${i}-${'ab'[k]}`)));
+    const type = expectRoundTrip(t);
+    expect(doorIds(type)).toEqual(doorIds(t));
+    const t2 = oneSided(structuredClone(t), (i, side) => i !== 1 || side === 'R');
+    expect(doorIds(expectRoundTrip(t2))).toEqual(doorIds(t2));
+  });
+
+  it('doors within 1e-6 of each other count as mirror twins', () => {
+    const t = structuredClone(gvb15g);
+    t.sections[0].doors[0].x += 1e-9;
+    t.sections[1].doors[0].width += 1e-9;
+    expect(draftFromType(t, SIDE, FRONT, IMAGES).side.mirrorSides).toBe(true);
+  });
 });
