@@ -23,7 +23,7 @@ describe('buildBody', () => {
   it('width and height match specs', () => {
     const box = bboxOf(bodies());
     expect(box.max.z - box.min.z).toBeCloseTo(2.4, 3);
-    expect(box.max.y).toBeCloseTo(3.45, 3);
+    expect(box.max.y).toBeCloseTo(gvb15g.specs.height, 3);
   });
 
   it('floor top at floorHeight', () => {

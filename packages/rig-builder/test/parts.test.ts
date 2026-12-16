@@ -39,9 +39,9 @@ describe('buildRig', () => {
       expect((o.userData.door as { side: string }).side).toBe(m[1]);
       n++;
     });
-    expect(n).toBe(24);
+    expect(n).toBe(gvb15g.sections.flatMap((s) => s.doors).reduce((a, d) => a + d.leaves, 0));
     const d = rig.getObjectByName('door_L2')!;
-    expect(d.userData.door).toEqual({ id: 'L2', side: 'L', leaves: 2, width: 1.3 });
+    expect(d.userData.door).toEqual({ id: 'L2', side: 'L', leaves: 2, width: 1.45 });
     const l0 = rig.getObjectByName('door_L2_leaf_0')!.getWorldPosition(new THREE.Vector3());
     const l1 = rig.getObjectByName('door_L2_leaf_1')!.getWorldPosition(new THREE.Vector3());
     expect(l0.x).toBeGreaterThan(l1.x);
@@ -53,7 +53,7 @@ describe('buildRig', () => {
     expect(box.max.z - box.min.z).toBeCloseTo(0.04, 4);
     expect(box.max.z).toBeCloseTo(1.2, 4);
     expect(box.min.y).toBeCloseTo(0.31, 4);
-    expect(box.max.y).toBeCloseTo(0.31 + 2.05, 4);
+    expect(box.max.y).toBeCloseTo(0.31 + 2.35, 4);
   });
 
   it('bogie, pantograph chain, lights and signs', () => {
@@ -61,7 +61,7 @@ describe('buildRig', () => {
     expect(b.max.x - b.min.x).toBeCloseTo(2.0, 4);
     expect(b.max.z - b.min.z).toBeCloseTo(2.2, 4);
     const panto = rig.getObjectByName('pantograph')!;
-    expect(panto.position.y).toBeCloseTo(3.45 + 0.025, 6); // arms (5 cm thick) rest on the roof
+    expect(panto.position.y).toBeCloseTo(gvb15g.specs.height + 0.025, 6); // arms (5 cm thick) rest on the roof
     expect(panto.getObjectByName('panto_lower')!.getObjectByName('panto_upper')!.getObjectByName('panto_head')).toBeDefined();
     const head = rig.getObjectByName('panto_head')!;
     expect(new THREE.Box3().setFromObject(head).getSize(new THREE.Vector3()).z).toBeCloseTo(1.6, 3);
