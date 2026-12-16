@@ -124,11 +124,14 @@ function fromDataUrl(url: string): ImageRecord {
 
 export async function exportDraftFile(d: TypeDraft): Promise<Blob> {
   const images: Record<string, string> = {};
+  const missing: string[] = [];
   for (const ref of Object.values(d.images)) {
-    if (!ref || ref.key in images) continue;
+    if (!ref || ref.key in images || missing.includes(ref.key)) continue;
     const rec = await get<ImageRecord>('images', ref.key);
     if (rec) images[ref.key] = toDataUrl(rec);
+    else missing.push(ref.key);
   }
+  if (missing.length) throw new Error(`Cannot export draft: missing stored images: ${missing.join(', ')}`);
   return new Blob([JSON.stringify({ format: DRAFT_FORMAT, version: 1, draft: d, images })], { type: 'application/json' });
 }
 
@@ -142,8 +145,33 @@ export async function importDraftFile(f: Blob): Promise<TypeDraft> {
   if (!parsed || parsed.format !== DRAFT_FORMAT || parsed.version !== 1 || !parsed.draft) {
     throw new Error(`Not a vehicle-splat draft file (expected format "${DRAFT_FORMAT}" version 1)`);
   }
-  for (const [key, url] of Object.entries(parsed.images ?? {})) await put('images', fromDataUrl(url), key);
-  return parsed.draft;
+  const draft = parsed.draft;
+  if (typeof draft.id !== 'string' || !draft.id) throw new Error('Invalid draft file: draft.id must be a non-empty string');
+  if (!draft.images || typeof draft.images !== 'object') throw new Error('Invalid draft file: draft.images must be an object');
+  const files = parsed.images ?? {};
+  if (typeof files !== 'object') throw new Error('Invalid draft file: images must be an object');
+  // Decode everything before touching the database.
+  const decoded = Object.entries(files).map(([key, url]) => [key, fromDataUrl(url)] as const);
+  const refKeys = [...new Set(Object.values(draft.images).map((r) => r?.key).filter((k): k is string => typeof k === 'string'))];
+
+  const tx = (await openDb()).transaction('images', 'readwrite');
+  const store = tx.objectStore('images');
+  const finished = done(tx);
+  finished.catch(() => {});
+  try {
+    const missing: string[] = [];
+    for (const k of refKeys) {
+      if (k in files) continue;
+      if ((await req(store.count(k))) === 0) missing.push(k);
+    }
+    if (missing.length) throw new Error(`Invalid draft file: missing images: ${missing.join(', ')}`);
+    for (const [key, rec] of decoded) store.put(rec, key);
+  } catch (e) {
+    try { tx.abort(); } catch { /* already finished */ }
+    throw e;
+  }
+  await finished;
+  return draft;
 }
 
 export function typeFileBlob(t: VehicleType): Blob {

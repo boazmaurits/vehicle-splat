@@ -1,6 +1,7 @@
 import { presets, type VehicleType } from '@vs/vehicle-type';
 
 export interface VehicleOption {
+  source: 'preset' | 'stored';
   id: string;
   label: string;
   type: VehicleType;
@@ -10,7 +11,7 @@ export interface VehicleOption {
 export function listVehicleOptions(stored: VehicleType[]): VehicleOption[] {
   const presetIds = new Set(presets.map((p) => p.id));
   return [
-    ...presets.map((t) => ({ id: t.id, label: t.name, type: t })),
-    ...stored.map((t) => ({ id: t.id, label: presetIds.has(t.id) ? `${t.name} (in browser)` : t.name, type: t })),
+    ...presets.map((t) => ({ source: 'preset' as const, id: t.id, label: t.name, type: t })),
+    ...stored.map((t) => ({ source: 'stored' as const, id: t.id, label: presetIds.has(t.id) ? `${t.name} (in browser)` : t.name, type: t })),
   ];
 }

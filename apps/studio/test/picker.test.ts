@@ -20,3 +20,10 @@ describe('listVehicleOptions', () => {
     expect(listVehicleOptions([]).map((o) => o.id)).toEqual(presets.map((p) => p.id));
   });
 });
+
+describe('option source', () => {
+  it('tags presets and stored types', () => {
+    const o = listVehicleOptions([{ ...presets[0], id: 'x', name: 'X' }]);
+    expect(o.map((v) => v.source)).toEqual([...presets.map(() => 'preset'), 'stored']);
+  });
+});

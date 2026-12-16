@@ -21,6 +21,43 @@ async function bytesOf(b: Blob): Promise<Uint8Array> {
 }
 
 describe('storage', () => {
+  it('exportDraftFile throws naming missing images', async () => {
+    const d = newDraft('m1', 'M');
+    d.images.side = { key: 'gone-side', width: 1, height: 1, name: 's' };
+    d.images.front = { key: 'gone-front', width: 1, height: 1, name: 'f' };
+    await expect(exportDraftFile(d)).rejects.toThrow(/gone-side.*gone-front/);
+  });
+
+  it('importDraftFile rejects missing images and writes nothing', async () => {
+    const d = newDraft('m2', 'M');
+    d.images.side = { key: 'in-file', width: 1, height: 1, name: 's' };
+    d.images.front = { key: 'nowhere', width: 1, height: 1, name: 'f' };
+    const file = new Blob([JSON.stringify({ format: 'vehicle-splat-draft', version: 1, draft: d, images: { 'in-file': 'data:image/png;base64,AQID' } })]);
+    await expect(importDraftFile(file)).rejects.toThrow(/nowhere/);
+    expect(await getImage('in-file')).toBeUndefined();
+  });
+
+  it('importDraftFile accepts keys already stored', async () => {
+    await putImage('have', new Blob([new Uint8Array([7])], { type: 'image/png' }));
+    const d = newDraft('m3', 'M');
+    d.images.side = { key: 'have', width: 1, height: 1, name: 's' };
+    const file = new Blob([JSON.stringify({ format: 'vehicle-splat-draft', version: 1, draft: d, images: {} })]);
+    expect(await importDraftFile(file)).toEqual(d);
+  });
+
+  it('importDraftFile is atomic: a malformed data URL leaves the db untouched', async () => {
+    const d = newDraft('m4', 'M');
+    const file = new Blob([JSON.stringify({ format: 'vehicle-splat-draft', version: 1, draft: d, images: { good: 'data:image/png;base64,AQID', bad: 'nonsense' } })]);
+    await expect(importDraftFile(file)).rejects.toThrow(/image data/);
+    expect(await getImage('good')).toBeUndefined();
+  });
+
+  it('importDraftFile validates draft id and images', async () => {
+    const mk = (draft: unknown) => new Blob([JSON.stringify({ format: 'vehicle-splat-draft', version: 1, draft, images: {} })]);
+    await expect(importDraftFile(mk({ ...newDraft('', 'x') }))).rejects.toThrow(/draft\.id/);
+    await expect(importDraftFile(mk({ id: 'a' }))).rejects.toThrow(/draft\.images/);
+  });
+
   it('draft and images survive save/load', async () => {
     const d = newDraft('d1', 'Draft one');
     d.images.side = { key: 'k-side', width: 10, height: 5, name: 'side.png' };
@@ -64,7 +101,7 @@ describe('storage', () => {
 
   it('saveType rejects invalid type', async () => {
     const bad = { ...presets[0], sections: [] } as typeof presets[0];
-    await expect(saveType(bad)).rejects.toThrow();
+    await expect(saveType(bad)).rejects.toThrow(/Invalid vehicle type: .*sections/);
     expect(await listTypes()).toEqual([]);
   });
 
