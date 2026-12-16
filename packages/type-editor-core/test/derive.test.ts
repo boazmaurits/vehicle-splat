@@ -378,4 +378,34 @@ describe('draftToType', () => {
     // without a base: generated ids
     expect(draftToType(gvb15gExactSideDraft()).type.sections[0].doors.map((x) => x.id)).toEqual(['L1', 'R1']);
   });
+
+  it('passed-through other-side doors take the measured door height, or keep the base height without a door top', () => {
+    const base = structuredClone(gvb15g);
+    base.sections[1].doors = base.sections[1].doors.filter((x) => x.side === 'R');
+    const d = gvb15gExactSideDraft();
+    d.base = base;
+    d.side.mirrorSides = false;
+    d.side.doorTopV = sideFrame(d.sideCalib!, 30).toPx(0, 0.31 + 2.2)[1];
+    const all = draftToType(d).type.sections.flatMap((s) => s.doors);
+    expect(all).toHaveLength(7);
+    all.forEach((x) => near(x.height, 2.2, 1e-9));
+    d.side.doorTopV = undefined;
+    const kept = draftToType(d).type.sections.flatMap((s) => s.doors);
+    expect(kept.filter((x) => x.side === 'L').map((x) => x.height)).toEqual([2.35, 2.35, 2.35]);
+  });
+
+  it('door ids stay unique: a generated id that clashes with a reused base id gets the next free one', () => {
+    const d = gvb15gExactSideDraft();
+    d.base = gvb15g;
+    // An extra door in section 0, behind the existing one: the base has no match for it.
+    const f = sideFrame(d.sideCalib!, 30);
+    const off0 = 15 - gvb15g.sections[0].length / 2;
+    d.side.doors.push({ u0: f.toPx(off0 - 2.05, 0)[0], u1: f.toPx(off0 - 2.95, 0)[0] });
+    const { type, ok } = draftToType(d);
+    expect(ok).toBe(true);
+    const ids = type.sections.flatMap((s) => s.doors.map((x) => x.id));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(type.sections[0].doors.map((x) => x.id)).toEqual(['L1', 'R1', 'L5', 'R5']);
+    expect(type.sections[1].doors.map((x) => x.id)).toEqual(['L2', 'R2']);
+  });
 });

@@ -117,7 +117,7 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
   if (fromLayout && base) {
     // Door ids are not guided: reuse the base id for the same section, side and front-to-rear
     // order. The side image shows one side; without mirroring, the other side's base doors pass
-    // through unchanged (only when the sections still match).
+    // through, taking the guided door height (only when the sections still match).
     const sameSections = base.sections.length === n;
     const other = d.side.shownSide === 'R' ? 'L' : 'R';
     const byX = (a: DoorDef, b: DoorDef) => b.x - a.x;
@@ -128,24 +128,42 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
         warn('missing-step', 'layout', `The base type's ${other}-side doors (${dropped.join(', ')}) were dropped because the section count changed.`);
       }
     }
-    const measured = doorsOf;
-    doorsOf = (i) => {
-      const ds = measured(i);
-      if (!sameSections) return ds;
-      const bd = base.sections[i].doors;
-      const ids = new Map<DoorDef, string>();
-      for (const side of ['L', 'R'] as const) {
-        const bs = bd.filter((x) => x.side === side).sort(byX);
-        ds.filter((x) => x.side === side).sort(byX).forEach((x, k) => {
-          if (bs[k]) ids.set(x, bs[k].id);
-        });
-      }
-      const out = ds.map((x) => (ids.has(x) ? { ...x, id: ids.get(x)! } : x));
-      if (!keepOther) return out;
-      // Merge front to rear, L before R at the same x (within float noise; the layout's order).
-      const side = (x: DoorDef) => (x.side === 'L' ? 0 : 1);
-      return [...out, ...bd.filter((x) => x.side === other)].sort((a, b) => (Math.abs(a.x - b.x) > SAME ? b.x - a.x : side(a) - side(b)));
-    };
+    if (sameSections) {
+      // The other side's doors follow the guided door height when a door top was measured.
+      const hOther = layout.doorHeight !== undefined && layout.doorHeight > 0 ? layout.doorHeight : undefined;
+      const generated = new Set<DoorDef>();
+      const all = secs.map((_, i) => {
+        const ds = doorsOf(i);
+        const bd = base.sections[i].doors;
+        const out = new Map<DoorDef, DoorDef>(ds.map((x) => [x, x]));
+        for (const side of ['L', 'R'] as const) {
+          const bs = bd.filter((x) => x.side === side).sort(byX);
+          ds.filter((x) => x.side === side).sort(byX).forEach((x, k) => {
+            if (bs[k]) out.set(x, { ...x, id: bs[k].id });
+            else generated.add(x);
+          });
+        }
+        const mine = ds.map((x) => out.get(x)!);
+        if (!keepOther) return mine;
+        const passed = bd.filter((x) => x.side === other).map((x) => (hOther === undefined ? x : { ...x, height: hOther }));
+        // Merge front to rear, L before R at the same x (within float noise; the layout's order).
+        const side = (x: DoorDef) => (x.side === 'L' ? 0 : 1);
+        return [...mine, ...passed].sort((a, b) => (Math.abs(a.x - b.x) > SAME ? b.x - a.x : side(a) - side(b)));
+      });
+      // Unique ids: a generated id that clashes with a reused or passed-through one gets the
+      // next free id for its side.
+      const used = new Set(all.flat().filter((x) => !generated.has(x)).map((x) => x.id));
+      const fixed = all.map((ds) =>
+        ds.map((x) => {
+          if (!generated.has(x)) return x;
+          let id = x.id;
+          for (let k = 1; used.has(id); k++) id = `${x.side}${k}`;
+          used.add(id);
+          return id === x.id ? x : { ...x, id };
+        }),
+      );
+      doorsOf = (i) => fixed[i];
+    }
   }
 
   // Per-section passthrough needs matching sections.
