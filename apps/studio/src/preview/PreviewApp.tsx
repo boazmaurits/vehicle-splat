@@ -52,7 +52,7 @@ interface Scene3D {
   camera: THREE.PerspectiveCamera;
 }
 
-/** Mount with `key={type.id}` so per-vehicle state (door ids, joint count) resets on vehicle change. */
+/** Mount with a key that changes with the selected vehicle and its content, so per-vehicle state (door ids, joint count) resets on change. */
 export function PreviewApp({ type, options, selected, onPick }: { type: VehicleType; options: VehicleOption[]; selected: number; onPick: (i: number) => void }) {
   const doorIds = useMemo(() => type.sections.flatMap((s) => s.doors.map((d) => d.id)), [type]);
   const [state, setState] = useState<StudioState>(() => initialState(type.sections.length - 1, doorIds));
@@ -107,6 +107,7 @@ export function PreviewApp({ type, options, selected, onPick }: { type: VehicleT
       ro.disconnect();
       controls.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
       renderer.domElement.remove();
       sc.traverse((o) => {
         const m = o as THREE.Mesh;

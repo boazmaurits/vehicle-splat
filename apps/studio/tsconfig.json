@@ -11,6 +11,7 @@
   "include": ["src", "test", "vite.config.ts"],
   "references": [
     { "path": "../../packages/vehicle-type" },
+    { "path": "../../packages/type-editor-core" },
     { "path": "../../packages/rig-builder" },
     { "path": "../../packages/vehicle-loader" }
   ]
