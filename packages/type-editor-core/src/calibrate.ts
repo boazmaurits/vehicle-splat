@@ -13,10 +13,14 @@ export interface EndFrame {
   rotate(p: Px): Px;
 }
 
-/** Tilt correction: rotate by -theta about rail point 1, plus its inverse. */
+/** Tilt correction: rotate by -theta about rail point 1, plus its inverse (theta folded into (-pi/2, pi/2]). */
 function tiltRotation(rail: [Px, Px]) {
   const [r1, r2] = rail;
-  const theta = Math.atan2(r2[1] - r1[1], r2[0] - r1[0]);
+  let theta = Math.atan2(r2[1] - r1[1], r2[0] - r1[0]);
+  // A rail clicked right to left gives theta near ±pi. Fold into (-pi/2, pi/2]: it is the same
+  // line, and the frame must not come out upside down.
+  if (theta > Math.PI / 2) theta -= Math.PI;
+  else if (theta <= -Math.PI / 2) theta += Math.PI;
   const c = Math.cos(theta);
   const s = Math.sin(theta);
   const rotate = (p: Px): Px => {

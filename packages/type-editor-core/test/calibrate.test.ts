@@ -41,6 +41,30 @@ describe('side calibration', () => {
     }
   });
 
+  it('rail clicked right-to-left gives the same frame', () => {
+    const about: Px = [400, 966];
+    const t = (p: Px) => tilt(p, 2, about);
+    const c: SideCalib = { front: t(side.front), rear: t(side.rear), rail: [t(side.rail[0]), t(side.rail[1])] };
+    const rev: SideCalib = { ...c, rail: [c.rail[1], c.rail[0]] };
+    const a = sideFrame(c, 30);
+    const b = sideFrame(rev, 30);
+    expect(b.s).toBeCloseTo(a.s, 12);
+    for (const p of [[300, 900], [1200, 700], [2400, 950]] as Px[]) {
+      expect(b.toVehicle(p).x).toBeCloseTo(a.toVehicle(p).x, 9);
+      expect(b.toVehicle(p).y).toBeCloseTo(a.toVehicle(p).y, 9);
+    }
+    const e: FrontCalib = { left: [100, 810], right: [700, 790], rail: [[100, 810], [700, 790]] };
+    const eRev: FrontCalib = { ...e, rail: [e.rail[1], e.rail[0]] };
+    for (const view of ['front', 'rear'] as const) {
+      const fa = endFrame(e, 2.4, view);
+      const fb = endFrame(eRev, 2.4, view);
+      for (const p of [[150, 500], [400, 300], [650, 780]] as Px[]) {
+        expect(fb.toVehicle(p).z).toBeCloseTo(fa.toVehicle(p).z, 9);
+        expect(fb.toVehicle(p).y).toBeCloseTo(fa.toVehicle(p).y, 9);
+      }
+    }
+  });
+
   it('toPx inverts toVehicle', () => {
     const c: SideCalib = {
       front: tilt(side.front, 2, [400, 966]), rear: tilt(side.rear, 2, [400, 966]),

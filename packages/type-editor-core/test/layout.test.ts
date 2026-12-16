@@ -1,7 +1,7 @@
 import { gvb15g } from '@vs/vehicle-type';
 import { describe, expect, it } from 'vitest';
 import { deriveLayout } from '../src/layout';
-import { newDraft } from '../src/draft';
+import { newDraft, type Px, type TypeDraft } from '../src/draft';
 import { gvb15gSideFixture } from './fixtures/gvb15g-side';
 
 const near = (a: number, b: number, tol = 0.005) => expect(Math.abs(a - b)).toBeLessThanOrEqual(tol);
@@ -107,5 +107,54 @@ describe('deriveLayout', () => {
     d.side.mirrorSides = false;
     const ids = deriveLayout(d).layout.sections.flatMap((s) => s.doors.map((x) => x.id));
     expect(ids).toEqual(['R1', 'R2', 'R3', 'R4']);
+  });
+
+  it('leavesOverride forces leaves', () => {
+    const d = gvb15gSideFixture();
+    d.side.doors[0] = { ...d.side.doors[0], leavesOverride: 2 }; // ~0.9 m single
+    d.side.doors[1] = { ...d.side.doors[1], leavesOverride: 1 }; // ~1.48 m double
+    // a 1.0 m door (83 px at ~0.0121 m/px) forced to 2
+    d.side.doors[2] = { u0: 1528, u1: 1611, leavesOverride: 2 };
+    const { layout } = deriveLayout(d);
+    const r = layout.sections.flatMap((s) => s.doors.filter((x) => x.side === 'R'));
+    expect(r.map((x) => x.leaves)).toEqual([2, 1, 2, 1]);
+    near(r[2].width, 1.0, 0.02);
+    near(r[1].width, 1.477);
+  });
+
+  it('front-on-right flipped fixture yields the same layout', () => {
+    const W = 2576;
+    const ref = deriveLayout(gvb15gSideFixture());
+    const fu = (u: number) => W - u;
+    const fp = (p: Px): Px => [W - p[0], p[1]];
+    for (const railOrder of ['as-is', 'reversed'] as const) {
+      const d: TypeDraft = gvb15gSideFixture();
+      const c = d.sideCalib!;
+      const rail: [Px, Px] = [fp(c.rail[0]), fp(c.rail[1])];
+      d.sideCalib = { front: fp(c.front), rear: fp(c.rear), rail: railOrder === 'as-is' ? rail : [rail[1], rail[0]] };
+      d.side.joints = d.side.joints.map(([a, b]) => [fu(a), fu(b)] as [number, number]);
+      d.side.doors = d.side.doors.map((g) => ({ ...g, u0: fu(g.u0), u1: fu(g.u1) }));
+      d.side.bogies = d.side.bogies.map(fu);
+      d.side.pantograph = fu(d.side.pantograph!);
+      const got = deriveLayout(d);
+      expect(got.warnings).toEqual(ref.warnings);
+      const a = got.layout;
+      const b = ref.layout;
+      near(a.jointGap, b.jointGap, 1e-9);
+      near(a.height!, b.height!, 1e-9);
+      near(a.doorHeight!, b.doorHeight!, 1e-9);
+      near(a.floorMeasured!, b.floorMeasured!, 1e-9);
+      expect(a.sections).toHaveLength(b.sections.length);
+      a.sections.forEach((s, i) => {
+        const t = b.sections[i];
+        near(s.length, t.length, 1e-9);
+        expect(s.doors.map((x) => [x.id, x.side, x.leaves])).toEqual(t.doors.map((x) => [x.id, x.side, x.leaves]));
+        s.doors.forEach((x, k) => { near(x.x, t.doors[k].x, 1e-9); near(x.width, t.doors[k].width, 1e-9); });
+        expect(s.bogieX).toHaveLength(t.bogieX.length);
+        s.bogieX.forEach((x, k) => near(x, t.bogieX[k], 1e-9));
+        expect(s.pantographX === undefined).toBe(t.pantographX === undefined);
+        if (s.pantographX !== undefined) near(s.pantographX, t.pantographX!, 1e-9);
+      });
+    }
   });
 });
