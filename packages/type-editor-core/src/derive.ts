@@ -425,16 +425,18 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
 
   // ---- Checks.
   const v = validateType(type);
+  let ok = v.ok;
   if (!v.ok) {
     for (const issue of v.issues) warnings.push(validationIssue(issue.path, issue.message));
   } else {
     try {
       for (const msg of buildRigWithReport(type).warnings) warnings.push(rigIssue(msg));
     } catch (e) {
-      warn('rig', 'check', `Rig build failed: ${errText(e)}`);
+      warn('rig', 'check', `The 3D rig could not be built from this type. (${errText(e)})`);
+      ok = false;
     }
   }
-  return { type, warnings, ok: v.ok };
+  return { type, warnings, ok };
 }
 
 const GROUP_LABEL: Record<GroupKey, string> = {

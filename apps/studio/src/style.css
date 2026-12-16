@@ -9,6 +9,7 @@ html, body, #root { margin: 0; height: 100%; background: #14161a; font-family: s
 .panel select { width: 100%; background: #14161a; color: inherit; border: 1px solid #2c313a; border-radius: 3px; padding: 4px 6px; }
 .viewport { flex: 1; position: relative; min-width: 0; }
 .viewport canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.preview-error { position: absolute; z-index: 2; top: 16px; left: 16px; right: 16px; padding: 10px 12px; background: rgba(60, 20, 20, 0.92); border: 1px solid #c25555; border-radius: 6px; color: #ffd6d6; font-size: 14px; }
 .panel { width: 300px; box-sizing: border-box; padding: 14px 16px; overflow-y: auto; background: #1d2026; color: #dfe3ea; font-size: 13px; border-left: 1px solid #2c313a; }
 .panel h1 { font-size: 15px; margin: 0 0 10px; }
 .panel h2 { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8b93a1; margin: 16px 0 6px; }

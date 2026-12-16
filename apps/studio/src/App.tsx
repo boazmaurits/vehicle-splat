@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { presets, type VehicleType } from '@vs/vehicle-type';
 import { EditorApp } from './editor/EditorApp';
 import { PreviewApp } from './preview/PreviewApp';
-import { listVehicleOptions } from './preview/vehicleOptions';
-import { listTypes } from './storage';
+import { listVehicleOptions, type VehicleOption } from './preview/vehicleOptions';
+import { deleteType, listTypes } from './storage';
 
 type Mode = 'preview' | 'editor';
 
@@ -12,6 +12,39 @@ function hashString(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
+}
+
+/**
+ * Keeps a type that throws while rendering Preview from blanking the page: shows the error, the
+ * vehicle picker and (for a stored type) the remove button. Remount it with the Preview's key.
+ */
+class PreviewBoundary extends Component<
+  { children: ReactNode; options: VehicleOption[]; selected: number; onPick: (i: number) => void; onRemove?: () => void },
+  { error: string | null }
+> {
+  state = { error: null as string | null };
+  static getDerivedStateFromError(e: unknown) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+  render() {
+    if (this.state.error === null) return this.props.children;
+    const { options, selected, onPick, onRemove } = this.props;
+    return (
+      <div className="app">
+        <div className="viewport">
+          <div className="preview-error" data-testid="preview-error">This vehicle could not be shown: {this.state.error}.</div>
+        </div>
+        <div className="panel">
+          <h1>Vehicle Studio</h1>
+          <h2>Vehicle</h2>
+          <select value={selected} onChange={(e) => onPick(Number(e.target.value))}>
+            {options.map((o, i) => <option key={i} value={i}>{o.label}</option>)}
+          </select>
+          {onRemove && <button className="off" data-testid="remove-stored" onClick={onRemove}>Remove from browser</button>}
+        </div>
+      </div>
+    );
+  }
 }
 
 export function App() {
@@ -33,6 +66,18 @@ export function App() {
   const sel = found >= 0 ? found : 0;
   const option = options[sel];
   const hash = useMemo(() => hashString(JSON.stringify(option.type)), [option.type]);
+  const removeStored = useCallback(async (id: string) => {
+    try {
+      await deleteType(id);
+      setStored(await listTypes());
+      setPick({ source: 'preset', id: presets[0].id });
+    } catch (e) {
+      console.warn('Could not remove the stored vehicle type', e);
+    }
+  }, []);
+  const onPick = (i: number) => options[i] && setPick({ source: options[i].source, id: options[i].id });
+  const onRemove = option.source === 'stored' ? () => void removeStored(option.id) : undefined;
+  const key = `${sel}:${option.id}:${hash}`;
   return (
     <div className="shell">
       <nav className="topbar">
@@ -41,7 +86,9 @@ export function App() {
       </nav>
       <div className="main">
         {mode === 'preview' ? (
-          <PreviewApp key={`${sel}:${option.id}:${hash}`} type={option.type} options={options} selected={sel} onPick={(i) => options[i] && setPick({ source: options[i].source, id: options[i].id })} />
+          <PreviewBoundary key={key} options={options} selected={sel} onPick={onPick} onRemove={onRemove}>
+            <PreviewApp type={option.type} options={options} selected={sel} onPick={onPick} onRemove={onRemove} />
+          </PreviewBoundary>
         ) : (
           <EditorApp />
         )}

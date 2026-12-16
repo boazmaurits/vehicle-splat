@@ -7,6 +7,7 @@ import { createVehicle, type SampleTrack, type Vehicle } from '@vs/vehicle-loade
 import { Controls, initialState, type StudioState } from '../Controls';
 import { buildExportZip } from '../exportZip';
 import type { VehicleOption } from './vehicleOptions';
+import { safeBuild } from './safeBuild';
 
 const GAUGE = 1.435;
 const RAIL_HALF = GAUGE / 2;
@@ -46,17 +47,20 @@ function download(bytes: Uint8Array, name: string): void {
 }
 
 interface Scene3D {
-  vehicle: Vehicle;
+  /** Missing when the type could not be built. */
+  vehicle?: Vehicle;
   rails: THREE.Group;
   controls: OrbitControls;
   camera: THREE.PerspectiveCamera;
 }
 
 /** Mount with a key that changes with the selected vehicle and its content, so per-vehicle state (door ids, joint count) resets on change. */
-export function PreviewApp({ type, options, selected, onPick }: { type: VehicleType; options: VehicleOption[]; selected: number; onPick: (i: number) => void }) {
+/** `onRemove`: set for a type stored in this browser; removes it. */
+export function PreviewApp({ type, options, selected, onPick, onRemove }: { type: VehicleType; options: VehicleOption[]; selected: number; onPick: (i: number) => void; onRemove?: () => void }) {
   const doorIds = useMemo(() => type.sections.flatMap((s) => s.doors.map((d) => d.id)), [type]);
   const [state, setState] = useState<StudioState>(() => initialState(type.sections.length - 1, doorIds));
   const [exporting, setExporting] = useState(false);
+  const [buildError, setBuildError] = useState<string | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene3D | null>(null);
   const lastMode = useRef<string>('');
@@ -77,8 +81,11 @@ export function PreviewApp({ type, options, selected, onPick }: { type: VehicleT
     sc.add(grid);
     const rails = new THREE.Group();
     sc.add(rails);
-    const vehicle = createVehicle(buildRig(type), type);
-    sc.add(vehicle.object3d);
+    // A bad (e.g. stored) type must not blank the page: show the error instead of the vehicle.
+    const built = safeBuild(type, (t) => createVehicle(buildRig(t), t));
+    const vehicle = 'value' in built ? built.value : undefined;
+    setBuildError('error' in built ? built.error : null);
+    if (vehicle) sc.add(vehicle.object3d);
 
     const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 1000);
     camera.position.set(22, 9, 34);
@@ -125,8 +132,9 @@ export function PreviewApp({ type, options, selected, onPick }: { type: VehicleT
   // Apply control state to the vehicle and rails.
   useEffect(() => {
     const s = scene.current;
-    if (!s) return;
-    const { vehicle, rails } = s;
+    if (!s?.vehicle) return;
+    const { rails } = s;
+    const vehicle = s.vehicle;
     const track = state.mode === 'curve' ? circleTrack(state.radius) : straightTrack;
     if (state.mode === 'curve') {
       vehicle.poseOnTrack(track, state.position);
@@ -166,8 +174,23 @@ export function PreviewApp({ type, options, selected, onPick }: { type: VehicleT
 
   return (
     <div className="app">
-      <div className="viewport" ref={host} />
-      <Controls options={options} selected={selected} onPick={onPick} state={state} onChange={(p) => setState((o) => ({ ...o, ...p }))} onExport={onExport} exporting={exporting} />
+      <div className="viewport" ref={host}>
+        {buildError && (
+          <div className="preview-error" data-testid="preview-error">
+            This vehicle could not be built: {buildError}. {onRemove ? 'Remove it from the browser, or pick another vehicle.' : 'Pick another vehicle.'}
+          </div>
+        )}
+      </div>
+      <Controls
+        options={options}
+        selected={selected}
+        onPick={onPick}
+        onRemove={onRemove}
+        state={state}
+        onChange={(p) => setState((o) => ({ ...o, ...p }))}
+        onExport={onExport}
+        exporting={exporting || !!buildError}
+      />
     </div>
   );
 }

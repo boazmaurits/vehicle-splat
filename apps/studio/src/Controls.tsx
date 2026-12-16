@@ -37,6 +37,8 @@ interface Props {
   options: VehicleOption[];
   selected: number;
   onPick: (index: number) => void;
+  /** Set when the selected vehicle is stored in this browser. */
+  onRemove?: () => void;
   state: StudioState;
   onChange: (patch: Partial<StudioState>) => void;
   onExport: () => void;
@@ -62,7 +64,7 @@ function Text(p: { label: string; value: string; onChange: (v: string) => void }
   );
 }
 
-export function Controls({ options, selected, onPick, state, onChange, onExport, exporting }: Props) {
+export function Controls({ options, selected, onPick, onRemove, state, onChange, onExport, exporting }: Props) {
   const doorIds = Object.keys(state.doors);
   const allOpen = doorIds.length > 0 && doorIds.every((d) => state.doors[d]);
   const setDoors = (fn: (id: string) => boolean) => onChange({ doors: Object.fromEntries(doorIds.map((d) => [d, fn(d)])) });
@@ -74,6 +76,7 @@ export function Controls({ options, selected, onPick, state, onChange, onExport,
       <select value={selected} onChange={(e) => onPick(Number(e.target.value))}>
         {options.map((o, i) => <option key={i} value={i}>{o.label}</option>)}
       </select>
+      {onRemove && <button className="off" data-testid="remove-stored" onClick={onRemove}>Remove from browser</button>}
 
       <h2>Bend</h2>
       <div className="seg">
