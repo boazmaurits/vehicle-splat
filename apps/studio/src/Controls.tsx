@@ -1,3 +1,4 @@
+import type { VehicleOption } from './preview/vehicleOptions';
 import { LIGHT_NAMES, type LightName } from '@vs/vehicle-type';
 
 export type BendMode = 'joints' | 'curve';
@@ -33,6 +34,9 @@ export function initialState(jointCount: number, doorIds: string[]): StudioState
 }
 
 interface Props {
+  options: VehicleOption[];
+  selected: number;
+  onPick: (index: number) => void;
   state: StudioState;
   onChange: (patch: Partial<StudioState>) => void;
   onExport: () => void;
@@ -58,13 +62,18 @@ function Text(p: { label: string; value: string; onChange: (v: string) => void }
   );
 }
 
-export function Controls({ state, onChange, onExport, exporting }: Props) {
+export function Controls({ options, selected, onPick, state, onChange, onExport, exporting }: Props) {
   const doorIds = Object.keys(state.doors);
   const allOpen = doorIds.length > 0 && doorIds.every((d) => state.doors[d]);
   const setDoors = (fn: (id: string) => boolean) => onChange({ doors: Object.fromEntries(doorIds.map((d) => [d, fn(d)])) });
   return (
     <div className="panel">
       <h1>Vehicle Studio</h1>
+
+      <h2>Vehicle</h2>
+      <select value={selected} onChange={(e) => onPick(Number(e.target.value))}>
+        {options.map((o, i) => <option key={i} value={i}>{o.label}</option>)}
+      </select>
 
       <h2>Bend</h2>
       <div className="seg">

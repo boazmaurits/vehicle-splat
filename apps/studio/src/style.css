@@ -1,5 +1,12 @@
 html, body, #root { margin: 0; height: 100%; background: #14161a; font-family: system-ui, sans-serif; }
+.shell { display: flex; flex-direction: column; height: 100%; }
+.topbar { display: flex; gap: 4px; padding: 6px 10px; background: #1d2026; border-bottom: 1px solid #2c313a; }
+.topbar button { background: #2c313a; color: #aab1bd; border: 0; border-radius: 4px; padding: 5px 14px; font-size: 13px; cursor: pointer; }
+.topbar button.active { background: #2d6cdf; color: #fff; }
+.main { flex: 1; min-height: 0; }
+.placeholder { height: 100%; display: flex; align-items: center; justify-content: center; color: #8b93a1; font-size: 15px; }
 .app { display: flex; height: 100%; }
+.panel select { width: 100%; background: #14161a; color: inherit; border: 1px solid #2c313a; border-radius: 3px; padding: 4px 6px; }
 .viewport { flex: 1; position: relative; min-width: 0; }
 .viewport canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .panel { width: 300px; box-sizing: border-box; padding: 14px 16px; overflow-y: auto; background: #1d2026; color: #dfe3ea; font-size: 13px; border-left: 1px solid #2c313a; }
