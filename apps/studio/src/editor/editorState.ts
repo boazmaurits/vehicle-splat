@@ -27,7 +27,6 @@ export type ImageView = 'side' | 'front' | 'rear';
 
 export type EditorAction =
   | { type: 'load'; draft: TypeDraft }
-  | { type: 'setMeta'; name?: string; id?: string }
   | { type: 'setImage'; view: ImageView; image: ImageRef | undefined }
   | { type: 'setCalib'; view: 'side'; calib: SideCalib | undefined }
   | { type: 'setCalib'; view: 'front' | 'rear'; calib: FrontCalib | undefined }
@@ -77,8 +76,6 @@ export function editorReducer(d: TypeDraft, a: EditorAction): TypeDraft {
   switch (a.type) {
     case 'load':
       return a.draft;
-    case 'setMeta':
-      return { ...d, ...(a.name !== undefined ? { name: a.name } : {}), ...(a.id ? { id: a.id } : {}) };
     case 'setImage':
       return { ...d, images: withOpt(d.images, a.view, a.image) };
     case 'setCalib': {

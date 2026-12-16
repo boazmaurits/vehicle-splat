@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { Px } from '@vs/type-editor-core';
+import { gestureMove, gestureUp, startGesture, type Gesture } from './gesture';
 
 /**
  * A guide drawn over the image. All points are raw natural image pixels; vertical and horizontal
@@ -21,7 +22,7 @@ export interface Guide {
 export interface ImageCanvasProps {
   image: HTMLImageElement | null;
   guides: Guide[];
-  /** 'place': a click (not a drag) calls onPlace. Dragging empty space always pans. */
+  /** 'place': a click (no movement past the slop) calls onPlace, also on top of a guide. A drag moves the guide under it, or pans. */
   mode: 'place' | 'pan';
   onPlace?: (p: Px) => void;
   /** A guide (or, for a polyline, its vertex) dragged to p. */
@@ -32,7 +33,6 @@ export interface ImageCanvasProps {
 
 /** Hit tolerance in screen px. */
 export const HIT_PX = 8;
-const CLICK_SLOP = 4;
 const COLORS: Record<Guide['kind'], string> = { point: '#ffd54a', vline: '#4fc3f7', hline: '#81c784', polyline: '#ff8a65' };
 
 interface View { scale: number; ox: number; oy: number }
@@ -180,37 +180,38 @@ export function ImageCanvas({ image, guides, mode, onPlace, onMove, hint }: Imag
       return [e.clientX - r.left, e.clientY - r.top];
     };
 
-    let drag: { hit: Hit } | undefined;
-    let pan: { start: Px; o0: Px; moved: boolean } | undefined;
+    /** The press in progress: its gesture, the guide under it (if any) and the view at press time. */
+    let press: { g: Gesture; hit?: Hit; o0: Px } | undefined;
 
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       const s = local(e);
       cv.setPointerCapture(e.pointerId);
-      const hit = hitTest(s);
-      if (hit && props.current.onMove) drag = { hit };
-      else pan = { start: s, o0: [view.current.ox, view.current.oy], moved: false };
+      const hit = props.current.onMove ? hitTest(s) : undefined;
+      press = { g: startGesture(s, !!hit), hit, o0: [view.current.ox, view.current.oy] };
     };
     const onMovePtr = (e: PointerEvent) => {
       const s = local(e);
-      if (drag) {
-        props.current.onMove?.(drag.hit.id, toNat(s), drag.hit.vertex);
+      if (!press) {
+        cv.style.cursor = hitTest(s) ? 'grab' : props.current.mode === 'place' ? 'crosshair' : 'default';
         return;
       }
-      if (pan) {
-        if (Math.hypot(s[0] - pan.start[0], s[1] - pan.start[1]) > CLICK_SLOP) pan.moved = true;
-        if (pan.moved) {
-          view.current = { ...view.current, ox: pan.o0[0] + s[0] - pan.start[0], oy: pan.o0[1] + s[1] - pan.start[1] };
-          draw();
-        }
-        return;
+      const r = gestureMove(press.g, s);
+      press.g = r.g;
+      if (r.action === 'drag' && press.hit) props.current.onMove?.(press.hit.id, toNat(s), press.hit.vertex);
+      else if (r.action === 'pan') {
+        view.current = { ...view.current, ox: press.o0[0] + s[0] - press.g.start[0], oy: press.o0[1] + s[1] - press.g.start[1] };
+        draw();
       }
-      cv.style.cursor = hitTest(s) ? 'grab' : props.current.mode === 'place' ? 'crosshair' : 'default';
     };
     const onUp = (e: PointerEvent) => {
-      if (pan && !pan.moved && props.current.mode === 'place' && props.current.image) props.current.onPlace?.(toNat(local(e)));
-      drag = undefined;
-      pan = undefined;
+      const p = press;
+      press = undefined;
+      if (p && gestureUp(p.g, props.current.mode, !!props.current.image) === 'place') props.current.onPlace?.(toNat(local(e)));
+    };
+    /** A cancelled press (e.g. the browser took over the gesture) only clears state; it never places. */
+    const onCancel = () => {
+      press = undefined;
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -230,7 +231,7 @@ export function ImageCanvas({ image, guides, mode, onPlace, onMove, hint }: Imag
     cv.addEventListener('pointerdown', onDown);
     cv.addEventListener('pointermove', onMovePtr);
     cv.addEventListener('pointerup', onUp);
-    cv.addEventListener('pointercancel', onUp);
+    cv.addEventListener('pointercancel', onCancel);
     cv.addEventListener('wheel', onWheel, { passive: false });
     const ro = new ResizeObserver(() => {
       if (!fitted.current) fit();
@@ -242,7 +243,7 @@ export function ImageCanvas({ image, guides, mode, onPlace, onMove, hint }: Imag
       cv.removeEventListener('pointerdown', onDown);
       cv.removeEventListener('pointermove', onMovePtr);
       cv.removeEventListener('pointerup', onUp);
-      cv.removeEventListener('pointercancel', onUp);
+      cv.removeEventListener('pointercancel', onCancel);
       cv.removeEventListener('wheel', onWheel);
     };
   }, []);

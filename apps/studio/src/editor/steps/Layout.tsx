@@ -17,6 +17,8 @@ const HINT: Record<LayoutTool, [string, string?]> = {
   doorTop: ['Click the top edge of a door opening'],
 };
 const V_LINE = { floor: 'floor', roof: 'roof', doorTop: 'doorTop' } as const;
+/** Guide-id prefix each tool may drag: a door-edge tool must not grab the floor line. */
+const TOOL_GUIDE: Record<LayoutTool, string> = { joint: 'joint:', door: 'door:', bogie: 'bogie:', pantograph: 'panto', floor: 'v:floor', roof: 'v:roof', doorTop: 'v:doorTop' };
 
 /** Front-to-rear rank (1-based) of each value, given vehicle x (larger x = further forward). */
 function ranks(xs: number[]): number[] {
@@ -145,8 +147,9 @@ export function LayoutStep({ draft, dispatch, derived, goto }: StepProps) {
       out.push(hline('v:doorTop', g.doorTopV, label, '#81c784'));
     }
     if (first !== null) out.push({ ...vline('pending', first, 'first edge', '#ffd54a'), draggable: false, dashed: true });
-    return out;
-  }, [calib, frame, g, L, first, draft.known.floorHeight]);
+    const own = TOOL_GUIDE[tool];
+    return out.map((x) => (x.draggable === false || x.id.startsWith(own) ? x : { ...x, draggable: false }));
+  }, [calib, frame, g, L, first, draft.known.floorHeight, tool]);
 
   if (!calib || !frame) {
     return (
@@ -238,7 +241,7 @@ export function LayoutStep({ draft, dispatch, derived, goto }: StepProps) {
         </>
       }
     >
-      <ImageCanvas image={img} guides={guides} mode="place" onPlace={onPlace} onMove={onMove} hint={`${hint}. Drag a line to move it.`} />
+      <ImageCanvas image={img} guides={guides} mode="place" onPlace={onPlace} onMove={onMove} hint={`${hint}. Drag a line of this tool to move it.`} />
     </StepLayout>
   );
 }

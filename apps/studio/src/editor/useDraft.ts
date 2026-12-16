@@ -73,6 +73,19 @@ export function useDraft(id: string | null) {
     timer.current = setTimeout(flush, AUTOSAVE_MS);
   }, [draft, flush]);
 
+  // Save right away when the page is hidden or unloaded, so a closed tab keeps the last edit.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, [flush]);
+
   const dispatch = useCallback((a: EditorAction) => setDraft((d) => (d ? editorReducer(d, a) : d)), []);
   const derived = useMemo(() => (draft ? deriveSafe(draft) : null), [draft]);
   return { draft, dispatch, derived, loading, saveError };
