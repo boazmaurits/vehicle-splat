@@ -12,7 +12,7 @@ export const CREASE_DEG = 25;
  * Rig edges in world space:
  * - `fixed`: creases and open boundaries, drawn in every view (xyz pairs, flat);
  * - `cand` + `normals`: smooth edges with the normals of their two faces. Such an edge is on the
- *   silhouette for a view direction d when the faces turn opposite ways, (n1·d)(n2·d) < 0. This
+ *   silhouette for a view direction d when the faces differ in facing (see `viewSegments`). This
  *   is what outlines a smooth roof or nose, which a crease-only EdgesGeometry leaves out.
  */
 export interface RigEdges { fixed: Float32Array; cand: Float32Array; normals: Float32Array }
@@ -95,7 +95,16 @@ export function rigEdges(type: VehicleType): RigEdges {
   return { fixed: new Float32Array(fixed), cand: new Float32Array(cand), normals: new Float32Array(normals) };
 }
 
-/** World segments (xyz pairs) visible as outline from a camera: creases plus that view's silhouettes. */
+/** Below this |n·d| a face counts as edge-on. */
+const EDGE_ON = 1e-6;
+/** +1 facing the camera, -1 facing away, 0 edge-on (a flat roof in the side view). */
+const facing = (s: number) => (s > EDGE_ON ? 1 : s < -EDGE_ON ? -1 : 0);
+
+/**
+ * World segments (xyz pairs) visible as outline from a camera: creases plus that view's
+ * silhouettes, i.e. smooth edges whose two faces differ in facing (front/away/edge-on). The
+ * edge-on case keeps the boundary of a flat face seen side-on, such as a flat roof top.
+ */
 export function viewSegments(e: RigEdges, cam: THREE.Camera): Float32Array {
   const d = cam.getWorldDirection(new THREE.Vector3());
   const keep: number[] = [];
@@ -103,7 +112,7 @@ export function viewSegments(e: RigEdges, cam: THREE.Camera): Float32Array {
     const n = e.normals;
     const s1 = n[k * 6] * d.x + n[k * 6 + 1] * d.y + n[k * 6 + 2] * d.z;
     const s2 = n[k * 6 + 3] * d.x + n[k * 6 + 4] * d.y + n[k * 6 + 5] * d.z;
-    if (s1 * s2 < 0) keep.push(k);
+    if (facing(s1) !== facing(s2)) keep.push(k);
   }
   const out = new Float32Array(e.fixed.length + keep.length * 6);
   out.set(e.fixed);

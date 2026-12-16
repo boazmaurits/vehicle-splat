@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { gvb15g } from '@vs/vehicle-type';
-import { endOverlayCamera, projectToPx, sideOverlayCamera, type ImageRef, type SideCalib } from '@vs/type-editor-core';
+import { draftToType, newDraft, endOverlayCamera, projectToPx, sideOverlayCamera, type ImageRef, type SideCalib } from '@vs/type-editor-core';
 import { projectSegments, rigEdges, viewSegments } from '../src/editor/overlayEdges';
 
 const IMG: ImageRef = { key: 's', width: 2576, height: 1449, name: 'side.png' };
@@ -34,6 +34,15 @@ describe('overlay edges', () => {
     let wide = 0;
     for (let k = 0; k < segs.length; k += 3) if (Math.abs(Math.abs(segs[k + 2]) - W / 2) < 0.01) wide++;
     expect(wide).toBeGreaterThan(0);
+  });
+
+  it('a flat roof (the default box cross-section) is still outlined in the side view', () => {
+    // A new type without an outline uses DEFAULT_CROSS_SECTION, whose roof top is flat: its faces
+    // are edge-on in the side view (n·d = 0), so the roof line comes from the flat/arc boundary.
+    const t = draftToType({ ...newDraft('box', 'Box'), sideCalib: SIDE }).type;
+    const e = rigEdges(t);
+    const c = sideOverlayCamera(SIDE, t.specs.length, IMG, 'R');
+    expect(crossingAt(viewSegments(e, c), 0.9, t.specs.height, 0.02)).toBeGreaterThan(0);
   });
 
   it('projects with the camera into natural pixels', () => {

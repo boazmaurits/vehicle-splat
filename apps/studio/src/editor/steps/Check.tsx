@@ -5,7 +5,7 @@ import { ImageCanvas, type Guide } from '../ImageCanvas';
 import { useStoredImage } from '../images';
 import { useOverlayGuide, useRigEdges } from '../Overlay';
 import { STEPS } from '../StepList';
-import { Issues, StepLayout, type StepProps } from './shared';
+import { StepLayout, type StepProps } from './shared';
 
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -74,7 +74,13 @@ export function CheckStep({ draft, derived, goto }: StepProps) {
             {groups.map(([s, ws]) => (
               <div key={s} className="ed-check-group">
                 <button className="link" onClick={() => goto(s)} data-testid={`issue-step-${s}`}>{STEPS.find((x) => x.id === s)?.label}</button>
-                <Issues items={ws} />
+                <ul className="ed-issues">
+                  {ws.map((w, k) => (
+                    <li key={k}>
+                      <button className="link issue" onClick={() => goto(s)} title="Open this step">{w.message}</button>
+                    </li>
+                  ))}
+                </ul>
               </div>
             ))}
           </div>

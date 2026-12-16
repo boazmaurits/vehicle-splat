@@ -98,3 +98,4 @@ html, body, #root { margin: 0; height: 100%; background: #14161a; font-family: s
 .ed-check-group { margin-bottom: 4px; }
 .ed-check-view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; border-bottom: 1px solid #262a32; }
 .ed-check-title { position: absolute; left: 10px; bottom: 8px; z-index: 1; background: rgba(16,18,22,0.85); color: #c5cbd5; padding: 3px 8px; border-radius: 4px; font-size: 12px; pointer-events: none; }
+.editor button.link.issue { color: #ffb74d; font-size: 12px; margin: 0; text-align: left; line-height: 1.45; }
