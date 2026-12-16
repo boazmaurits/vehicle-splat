@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { presets } from '@vs/vehicle-type';
 import { deriveLayout, draftFromType, draftToType, endFrame, newDraft, rearGuidesFromType, sideFrame, type FrontCalib, type SideCalib, type TypeDraft } from '@vs/type-editor-core';
-import { checkFrontCalib, checkSideCalib, editorReducer, endRotatedToRaw, sideRotatedToRaw } from '../src/editor/editorState';
+import { checkFrontCalib, checkSideCalib, editorReducer, endRotatedToRaw, needsRecalibChoice, sideRotatedToRaw } from '../src/editor/editorState';
 
 const SIDE: SideCalib = { front: [52, 966], rear: [2530, 966], rail: [[400, 966], [2100, 966]] };
 const SIDE_TILTED: SideCalib = { front: [52, 940], rear: [2530, 1030], rail: [[400, 966], [2100, 1028]] };
@@ -228,5 +228,98 @@ describe('editorReducer: way-B rear image', () => {
     const d0 = newDraft('t', 'T');
     const d = editorReducer(d0, { type: 'setCalib', view: 'rear', calib: REAR_C });
     expect(d.rear).toEqual({});
+  });
+});
+
+describe('editorReducer: way-B recalibration', () => {
+  const FRONT_C = { left: [958, 1197], right: [1762, 1197], rail: [[958, 1514], [1762, 1514]] } as FrontCalib;
+  const gvb = presets.find((p) => p.id === 'gvb-15g')!;
+  const moved: SideCalib = { ...SIDE, front: [57, 966] };
+
+  it('draftFromType starts with guidesEdited false', () => {
+    expect(draftFromType(gvb, SIDE, FRONT_C, {}).guidesEdited).toBe(false);
+  });
+
+  it('a calibration change on an unedited way-B draft re-places the guides: the type stays unchanged', () => {
+    const d0 = draftFromType(gvb, SIDE, FRONT_C, {});
+    const d = editorReducer(d0, { type: 'setCalib', view: 'side', calib: moved });
+    expect(d.sideCalib).toEqual(moved);
+    expect(d.side.joints).not.toEqual(d0.side.joints);
+    expect(draftToType(d).type).toEqual(gvb);
+    expect(draftToType(d).warnings).toEqual([]);
+    const f = editorReducer(d0, { type: 'setCalib', view: 'front', calib: { ...FRONT_C, right: [1770, 1197] } });
+    expect(draftToType(f).type).toEqual(gvb);
+  });
+
+  it('the re-place keeps touched, touched rectangles, the rear image and the nose options', () => {
+    let d = draftFromType(gvb, SIDE, FRONT_C, { rear: { key: 'r', width: 10, height: 10, name: 'r' } });
+    const mine: [[number, number], [number, number]] = [[1100, 1097], [1213, 1177]];
+    d = editorReducer(d, { type: 'setRect', key: 'headlight', rect: mine });
+    d = editorReducer(d, { type: 'setWidthScaleTip', value: 0.7 });
+    d = editorReducer(d, { type: 'setRearSame', on: true });
+    const r = editorReducer(d, { type: 'setCalib', view: 'side', calib: moved });
+    expect(r.touched).toEqual(d.touched);
+    expect(r.front.headlight).toEqual(mine);
+    expect(r.side.widthScaleTip).toBe(0.7);
+    expect(r.rearSameAsFront).toBe(true);
+    expect(r.images).toEqual(d.images);
+    expect(r.guidesEdited).toBe(false);
+  });
+
+  it('after a guide edit the calibration change keeps the guide pixels; replaceGuides re-places them', () => {
+    const d0 = draftFromType(gvb, SIDE, FRONT_C, {});
+    const e = editorReducer(d0, { type: 'moveBogie', index: 0, u: d0.side.bogies[0] + 10 });
+    expect(e.guidesEdited).toBe(true);
+    const k = editorReducer(e, { type: 'setCalib', view: 'side', calib: moved });
+    expect(k.side.joints).toEqual(e.side.joints);
+    expect(k.side.bogies).toEqual(e.side.bogies);
+    const r = editorReducer(k, { type: 'replaceGuides' });
+    expect(r.guidesEdited).toBe(false);
+    expect(draftToType(r).type).toEqual(gvb);
+  });
+
+  it('an old draft without guidesEdited is treated as edited (keeps pixels)', () => {
+    const { guidesEdited: _, ...old } = draftFromType(gvb, SIDE, FRONT_C, {});
+    const k = editorReducer(old as TypeDraft, { type: 'setCalib', view: 'side', calib: moved });
+    expect(k.side.joints).toEqual(old.side.joints);
+  });
+
+  it('layout, nose, outline and known-size actions set guidesEdited; rectangles and nose options do not', () => {
+    const d0 = draftFromType(gvb, SIDE, FRONT_C, {});
+    const edits: Parameters<typeof editorReducer>[1][] = [
+      { type: 'addJoint', pair: [100, 120] },
+      { type: 'moveJoint', index: 0, edge: 0, u: 300 },
+      { type: 'removeJoint', index: 0 },
+      { type: 'addDoor', u0: 100, u1: 200 },
+      { type: 'moveDoorEdge', index: 0, edge: 'u0', u: 300 },
+      { type: 'toggleLeaves', index: 0 },
+      { type: 'removeDoor', index: 0 },
+      { type: 'addBogie', u: 500 },
+      { type: 'moveBogie', index: 0, u: 500 },
+      { type: 'removeBogie', index: 0 },
+      { type: 'setPantograph', u: 900 },
+      { type: 'setV', line: 'roof', v: 600 },
+      { type: 'setShownSide', side: 'L' },
+      { type: 'setMirror', on: false },
+      { type: 'setNose', end: 'front', points: [[1, 1]] },
+      { type: 'setOutline', view: 'front', points: [[1, 1]] },
+      { type: 'setKnown', known: { length: 31 } },
+    ];
+    for (const a of edits) expect(editorReducer(d0, a).guidesEdited, a.type).toBe(true);
+    const keeps: Parameters<typeof editorReducer>[1][] = [
+      { type: 'setRect', key: 'headlight', rect: [[1, 1], [9, 9]] },
+      { type: 'setWidthScaleTip', value: 0.7 },
+      { type: 'setRearNoseSame', on: false },
+      { type: 'setRearSame', on: true },
+      { type: 'setImage', view: 'rear', image: { key: 'r', width: 1, height: 1, name: 'r' } },
+    ];
+    for (const a of keeps) expect(editorReducer(d0, a).guidesEdited, a.type).toBe(false);
+  });
+
+  it('needsRecalibChoice: only for an edited way-B draft with both calibrations', () => {
+    const d0 = draftFromType(gvb, SIDE, FRONT_C, {});
+    expect(needsRecalibChoice(d0)).toBe(false);
+    expect(needsRecalibChoice(editorReducer(d0, { type: 'addBogie', u: 500 }))).toBe(true);
+    expect(needsRecalibChoice(editorReducer(newDraft('t', 'T'), { type: 'addBogie', u: 500 }))).toBe(false);
   });
 });

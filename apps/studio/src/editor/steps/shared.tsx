@@ -110,6 +110,32 @@ export function Issues({ items }: { items: { message: string }[] }) {
 }
 
 /**
+ * Way B, after a calibration change on a draft whose guides were edited: re-place every guide
+ * from the opened type, or keep the guide pixels (already applied) and re-measure from them.
+ */
+export function RecalibChoice({ dispatch, onDone }: { dispatch: (a: EditorAction) => void; onDone: () => void }) {
+  return (
+    <div className="ed-field" data-testid="recalib-choice">
+      <p className="ed-note">
+        The calibration changed. Guides were edited after the type was opened, so they now measure new numbers. Re-place them from the opened type, or keep
+        their pixels and re-measure?
+      </p>
+      <div className="seg">
+        <button
+          onClick={() => {
+            dispatch({ type: 'replaceGuides' });
+            onDone();
+          }}
+        >
+          Re-place guides from the type
+        </button>
+        <button className="off" onClick={onDone}>Keep guide pixels and re-measure</button>
+      </div>
+    </div>
+  );
+}
+
+/**
  * Way B: once an opened type has both calibrations, place every guide from the type, install the
  * result (a load, so nothing is marked touched) and open Check. Returns false when a calibration
  * is still missing.

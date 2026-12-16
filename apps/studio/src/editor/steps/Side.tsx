@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { sideFrame, type Px, type SideCalib } from '@vs/type-editor-core';
-import { checkSideCalib, sideRotatedToRaw } from '../editorState';
+import { checkSideCalib, needsRecalibChoice, sideRotatedToRaw } from '../editorState';
 import { ImageCanvas, type Guide } from '../ImageCanvas';
 import { useStoredImage } from '../images';
-import { ImageUpload, Issues, NumberField, StepLayout, completeWayB, m2, type StepProps } from './shared';
+import { ImageUpload, Issues, NumberField, RecalibChoice, StepLayout, completeWayB, m2, type StepProps } from './shared';
 
 const CLICKS = ['front end of the body', 'rear end of the body', 'rail point 1 (under a front wheel)', 'rail point 2 (under a rear wheel)'];
 const SHORT = ['front end', 'rear end', 'rail 1', 'rail 2'];
@@ -62,6 +62,8 @@ export function SideStep(props: StepProps) {
   const { img, error: imgError } = useStoredImage(draft.images.side);
   const [clicks, setClicks] = useState<Px[] | null>(draft.sideCalib ? null : []);
   const [msg, setMsg] = useState<string | null>(null);
+  /** Way B: ask how to treat edited guides after a calibration change. */
+  const [ask, setAsk] = useState(false);
   const calib = draft.sideCalib;
   const L = draft.known.length;
   const placing = clicks !== null;
@@ -74,6 +76,7 @@ export function SideStep(props: StepProps) {
     }
     setMsg(null);
     if (completeWayB(props, c, draft.frontCalib)) return true;
+    if (needsRecalibChoice(draft)) setAsk(true);
     dispatch({ type: 'setCalib', view: 'side', calib: c });
     return true;
   };
@@ -149,6 +152,7 @@ export function SideStep(props: StepProps) {
             </button>
           )}
           {msg && <div className="ed-error">{msg}</div>}
+          {ask && <RecalibChoice dispatch={dispatch} onDone={() => setAsk(false)} />}
           {calib && !calibOnly && (
             <button onClick={() => goto('layout')}>Next: layout</button>
           )}

@@ -131,6 +131,7 @@ export function draftFromType(
     rearSameAsFront: rearSame,
     base: structuredClone(type),
     touched: { outline: false, nose: false, planes: [] },
+    guidesEdited: false,
   };
 }
 

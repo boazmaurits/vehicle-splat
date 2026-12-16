@@ -58,6 +58,12 @@ export interface TypeDraft {
   base?: VehicleType;
   /** planes: 'headlight'|'indicator'|'sign'|'fleet'|'sideSign'|'rear:*' */
   touched: { outline: boolean; nose: boolean; planes: string[] };
+  /**
+   * Way B: false while every layout, nose and outline guide (and the known sizes) is still where
+   * `draftFromType` placed it; a calibration change then re-places the guides from the base.
+   * Missing in older drafts, which counts as edited.
+   */
+  guidesEdited?: boolean;
   updated: number;
 }
 

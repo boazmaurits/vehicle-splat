@@ -10,6 +10,7 @@ import {
   DOUBLE_DOOR_MIN,
   FRONT_SIGN_SIZE,
   SIDE_SIGN_SIZE,
+  draftFromType,
   endFrame,
   rearGuidesFromType,
   sideFrame,
@@ -53,7 +54,15 @@ export type EditorAction =
   | { type: 'setWidthScaleTip'; value: number }
   | { type: 'setRearNoseSame'; on: boolean }
   | { type: 'setRearSame'; on: boolean }
-  | { type: 'setSignSize'; key: SignKey; cols: number; rows: number };
+  | { type: 'setSignSize'; key: SignKey; cols: number; rows: number }
+  /** Way B: place every layout, nose and outline guide from the base again (see `replaceGuidesFromBase`). */
+  | { type: 'replaceGuides' };
+
+/** Actions that move a layout, nose or outline guide (or the known sizes): they set `guidesEdited`. */
+const GUIDE_EDITS = new Set<EditorAction['type']>([
+  'setKnown', 'addJoint', 'moveJoint', 'removeJoint', 'addDoor', 'moveDoorEdge', 'toggleLeaves', 'removeDoor',
+  'addBogie', 'moveBogie', 'removeBogie', 'setPantograph', 'setV', 'setShownSide', 'setMirror', 'setOutline', 'setNose',
+]);
 
 /** Rectangles that carry a dot resolution. */
 export type SignKey = 'sign' | 'rear:sign' | 'sideSign';
@@ -84,6 +93,19 @@ function autoLeaves(d: TypeDraft, u0: number, u1: number): 1 | 2 {
 }
 
 export function editorReducer(d: TypeDraft, a: EditorAction): TypeDraft {
+  const next = reduce(d, a);
+  return next !== d && GUIDE_EDITS.has(a.type) && next.guidesEdited !== true ? { ...next, guidesEdited: true } : next;
+}
+
+/**
+ * Way B: does a calibration change need the user's choice between re-placing the guides from the
+ * type and keeping their pixels? Only when a guide was edited (or the draft predates the flag).
+ */
+export function needsRecalibChoice(d: TypeDraft): boolean {
+  return !!d.base && !!d.sideCalib && !!d.frontCalib && d.guidesEdited !== false;
+}
+
+function reduce(d: TypeDraft, a: EditorAction): TypeDraft {
   const side = (s: Partial<TypeDraft['side']>): TypeDraft => ({ ...d, side: { ...d.side, ...s } });
   switch (a.type) {
     case 'load':
@@ -94,8 +116,15 @@ export function editorReducer(d: TypeDraft, a: EditorAction): TypeDraft {
       const key = a.view === 'side' ? 'sideCalib' : a.view === 'front' ? 'frontCalib' : 'rearCalib';
       const next = withOpt(d, key, a.calib as never);
       if (a.view === 'rear') return next.base && next.rearCalib ? placeRearFromBase(next) : next;
+      // An unedited way-B draft (set up, both calibrations in): re-place the guides from the base,
+      // so a corrected click realigns the overlay and the type stays the same.
+      if (d.base && d.sideCalib && d.frontCalib && d.guidesEdited === false && next.sideCalib && next.frontCalib) {
+        return replaceGuidesFromBase(next);
+      }
       return next;
     }
+    case 'replaceGuides':
+      return d.base && d.sideCalib && d.frontCalib ? replaceGuidesFromBase(d) : d;
     case 'setKnown': {
       const k = { ...d.known };
       for (const key of ['length', 'width', 'floorHeight'] as const) if (positive(a.known[key])) k[key] = a.known[key];
@@ -190,6 +219,37 @@ function placeRearFromBase(d: TypeDraft): TypeDraft {
   let rear: EndGuides = { ...d.rear };
   for (const g of END_GROUPS) if (!d.touched.planes.includes(`rear:${g}`)) rear = withOpt(rear, g, placed[g] as never);
   return { ...d, rear };
+}
+
+/**
+ * Way B: every layout, nose and outline guide placed from the base type for the current
+ * calibrations (`draftFromType`), keeping what is not a guide: id, name, images, `touched`, the
+ * touched rectangles' pixels, the rear calibration and rear choice, the shown side and the nose
+ * options. The result counts as unedited again.
+ */
+export function replaceGuidesFromBase(d: TypeDraft): TypeDraft {
+  const fresh = draftFromType(d.base!, d.sideCalib!, d.frontCalib!, d.images, d.side.shownSide, d.rearCalib);
+  const touched = (k: RectKey) => d.touched.planes.includes(k);
+  let front: EndGuides = { ...fresh.front };
+  let rear: EndGuides = d.rearCalib ? { ...rearGuidesFromType(d.base!, d.rearCalib) } : { ...d.rear };
+  for (const g of END_GROUPS) {
+    if (touched(g)) front = withOpt(front, g, d.front[g] as never);
+    if (touched(`rear:${g}`) || !d.rearCalib) rear = withOpt(rear, g, d.rear[g] as never);
+  }
+  const sideSign = touched('sideSign') ? d.side.sideSign : fresh.side.sideSign;
+  return {
+    ...fresh,
+    id: d.id,
+    name: d.name,
+    updated: d.updated,
+    images: d.images,
+    side: withOpt({ ...fresh.side, widthScaleTip: d.side.widthScaleTip, rearNoseSameAsFront: d.side.rearNoseSameAsFront }, 'sideSign', sideSign),
+    front,
+    rear,
+    rearSameAsFront: d.rearSameAsFront,
+    touched: d.touched,
+    guidesEdited: false,
+  };
 }
 
 /** Minimum distance (natural px, along the rail) between the two end or extreme clicks. */

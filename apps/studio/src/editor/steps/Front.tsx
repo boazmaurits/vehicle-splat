@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { MIN_OUTLINE_POINTS, WARN_TOL, deriveLayout, endFrame, type FrontCalib, type Px } from '@vs/type-editor-core';
-import { checkFrontCalib, endRotatedToRaw } from '../editorState';
+import { checkFrontCalib, endRotatedToRaw, needsRecalibChoice } from '../editorState';
 import { ImageCanvas, type Guide } from '../ImageCanvas';
 import { useStoredImage } from '../images';
 import { tiltDeg } from './Side';
-import { ImageUpload, Issues, NumberField, StepLayout, completeWayB, m2, type StepProps } from './shared';
+import { ImageUpload, Issues, NumberField, RecalibChoice, StepLayout, completeWayB, m2, type StepProps } from './shared';
 
 const CLICKS = ['left extreme (widest point, image left)', 'right extreme (widest point, image right)', 'rail point 1', 'rail point 2'];
 const SHORT = ['left', 'right', 'rail 1', 'rail 2'];
@@ -16,6 +16,8 @@ export function FrontStep(props: StepProps) {
   const { img, error: imgError } = useStoredImage(draft.images.front);
   const [clicks, setClicks] = useState<Px[] | null>(draft.frontCalib ? null : []);
   const [msg, setMsg] = useState<string | null>(null);
+  /** Way B: ask how to treat edited guides after a calibration change. */
+  const [ask, setAsk] = useState(false);
   const calib = draft.frontCalib;
   const W = draft.known.width;
   const placing = clicks !== null;
@@ -32,6 +34,7 @@ export function FrontStep(props: StepProps) {
     }
     setMsg(null);
     if (completeWayB(props, draft.sideCalib, c)) return true;
+    if (needsRecalibChoice(draft)) setAsk(true);
     dispatch({ type: 'setCalib', view: 'front', calib: c });
     return true;
   };
@@ -133,6 +136,7 @@ export function FrontStep(props: StepProps) {
             <button className="off" onClick={() => setClicks([])} disabled={!img}>Redo the calibration clicks</button>
           )}
           {msg && <div className="ed-error">{msg}</div>}
+          {ask && <RecalibChoice dispatch={dispatch} onDone={() => setAsk(false)} />}
           {calib && !calibOnly && !placing && (
             <div className="ed-field">
               <p className="ed-note">
