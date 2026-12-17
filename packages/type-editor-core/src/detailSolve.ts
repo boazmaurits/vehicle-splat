@@ -1,0 +1,413 @@
+import type * as THREE from 'three';
+import { halfWidthAt } from '@vs/rig-builder';
+import {
+  endRegionStart,
+  type DetailSilhouette,
+  type EndSilhouette,
+  type PatchPartDef,
+  type SweepPartDef,
+  type Vec2,
+  type Vec3,
+  type VehicleType,
+} from '@vs/vehicle-type';
+import { endCamera, sideCamera, solvePinhole, type ImageCamera, type SolveResult } from './camera';
+import type { StageState, TracedCurve } from './detailDraft';
+import type { ImageRef, TypeDraft } from './draft';
+import { endX, envelopeD, envelopeShell } from './envelope';
+import { CENTRE_PLANE, PHOTO_WEIGHT, skeletonPoints, solvePoint, type Constraint, type Observation } from './trace';
+
+type SolvedStage = 'silhouette' | 'bumper' | 'frontPanel';
+export interface StageCurveDef {
+  id: string;
+  label: string;
+  /** Nominal: plane offsets depend on the type and the stage params (see `constraintFor`). */
+  constraint: Constraint;
+  required: boolean;
+  closed?: boolean;
+  /** Traced as `${id}@${k}`, any number of times; k keys its params (planY_k, sectionD_k, sharp_k, order_k). */
+  repeat?: boolean;
+}
+
+const PLANE_Y: Constraint = { kind: 'plane', normal: [0, 1, 0], offset: 0 };
+const PLANE_X: Constraint = { kind: 'plane', normal: [1, 0, 0], offset: 0 };
+
+/**
+ * Curve ids each stage expects (the UI lists them; missing required ones block freezing). With the silhouette param
+ * `rearSameAsFront` false, the silhouette curves are traced again for the rear with a `rear:` prefix (params too:
+ * `rear:start`, `rear:planY_k`, `rear:sectionD_k`).
+ */
+export const STAGE_CURVES: Record<SolvedStage, StageCurveDef[]> = {
+  silhouette: [
+    { id: 'sideTop', label: 'Side profile, top', constraint: CENTRE_PLANE, required: true },
+    { id: 'sideBottom', label: 'Side profile, bottom', constraint: CENTRE_PLANE, required: true },
+    { id: 'plan', label: 'Plan outline at height planY', constraint: PLANE_Y, required: true, repeat: true },
+    { id: 'endOutline', label: 'End outline', constraint: PLANE_X, required: true },
+    { id: 'section', label: 'Cross-section at depth sectionD', constraint: PLANE_X, required: false, repeat: true },
+  ],
+  bumper: [
+    { id: 'profile', label: 'Bumper cross profile', constraint: CENTRE_PLANE, required: true, closed: true },
+    { id: 'path', label: 'Bumper plan path at height pathY', constraint: PLANE_Y, required: true },
+  ],
+  frontPanel: [
+    { id: 'curve', label: 'Panel edge or fold, bottom to top', constraint: { kind: 'surface' }, required: true, repeat: true },
+    { id: 'hood', label: 'Hood profile', constraint: CENTRE_PLANE, required: false },
+  ],
+};
+
+export type StageSolve<T> =
+  | { ok: true; value: T; unresolved: string[]; warnings: string[] }
+  | { ok: false; errors: string[] };
+
+/** Default front panel thickness (m). */
+export const PANEL_THICKNESS = 0.004;
+/** A pin that moves a point further than this (m) is reported in `warnings`. */
+const PIN_WARN_M = 0.01;
+const MIN_PANEL_CURVES = 3;
+const cm = (m: number) => `${(m * 100).toFixed(1)} cm`;
+
+/** Split `rear:plan@2` into its prefix, name and key. */
+function parseId(id: string): { prefix: string; name: string; key?: string } {
+  const prefix = id.startsWith('rear:') ? 'rear:' : '';
+  const [name, key] = id.slice(prefix.length).split('@');
+  return { prefix, name, key };
+}
+const num = (v: number | boolean | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+
+/**
+ * The constraint a curve is solved under, from its id, its stage's params and the type; undefined when a param it
+ * needs is missing, or for `curve@k`, whose traced constraint is used (`surface`, or `free` for a fold seen twice).
+ */
+export function constraintFor(id: string, params: StageState['params'], type: VehicleType): Constraint | undefined {
+  const { prefix, name, key } = parseId(id);
+  const end = prefix ? 'rear' : 'front';
+  const sign = end === 'front' ? -1 : 1; // x = xEnd + sign·d
+  const plane = (normal: Vec3, offset: number | undefined): Constraint | undefined =>
+    offset === undefined ? undefined : { kind: 'plane', normal, offset };
+  switch (name) {
+    case 'sideTop': case 'sideBottom': case 'profile': case 'hood':
+      return CENTRE_PLANE;
+    case 'plan':
+      return plane([0, 1, 0], num(params[`${prefix}planY_${key}`]));
+    case 'path':
+      return plane([0, 1, 0], num(params.pathY));
+    case 'endOutline':
+      return plane([1, 0, 0], endX(type, end));
+    case 'section': {
+      const dd = num(params[`${prefix}sectionD_${key}`]);
+      return plane([1, 0, 0], dd === undefined ? undefined : endX(type, end) + sign * dd);
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** Cameras by image key: 'pairs' photos solved from skeleton points, 'plan2' photos from the plan 2 calibrations. */
+export function photoCameras(d: TypeDraft, type: VehicleType): Map<string, SolveResult> {
+  const out = new Map<string, SolveResult>();
+  // Nose corners count once a silhouette is frozen into the type.
+  const known = new Map(skeletonPoints(type, !!type.detail?.silhouette).map((s) => [s.id, s.p]));
+  for (const ph of d.detail?.photos ?? []) {
+    if (ph.calib.kind === 'pairs') {
+      const pairs = ph.calib.pairs.flatMap((q) => {
+        const p = known.get(q.pointId);
+        return p ? [{ pointId: q.pointId, p, px: q.px }] : [];
+      });
+      out.set(ph.image.key, solvePinhole(pairs, ph.image));
+    } else {
+      const cam = plan2Camera(d, type, ph.image, ph.calib.view);
+      out.set(ph.image.key, cam ? { ok: true, camera: cam, rms: 0, perPoint: [] } : { ok: false, error: 'too-few-points' });
+    }
+  }
+  return out;
+}
+
+function plan2Camera(d: TypeDraft, type: VehicleType, image: ImageRef, view: 'side' | 'front' | 'rear'): ImageCamera | undefined {
+  if (view === 'side') return d.sideCalib && sideCamera(d.sideCalib, type.specs.length, image, d.side.shownSide);
+  const calib = view === 'front' ? d.frontCalib : d.rearCalib;
+  return calib && endCamera(calib, type.specs.width, image, view);
+}
+
+// ---------- shared solving ----------
+
+interface Ctx {
+  type: VehicleType;
+  stage: StageState;
+  cams: Map<string, SolveResult>;
+  weights: Map<string, number>;
+  unresolved: string[];
+  warnings: string[];
+  errors: string[];
+}
+
+function context(d: TypeDraft, type: VehicleType, stage: StageState): Ctx {
+  const photos = d.detail?.photos ?? [];
+  return {
+    type,
+    stage,
+    cams: photoCameras(d, type),
+    weights: new Map(photos.map((p) => [p.image.key, PHOTO_WEIGHT[p.source]])),
+    unresolved: [],
+    warnings: [],
+    errors: [],
+  };
+}
+
+const present = (st: StageState, id: string) => (st.curves[id]?.points.length ?? 0) > 0;
+/** Keys k of the traced `${prefix}${name}@k` curves, in id order. */
+const repeats = (st: StageState, prefix: string, name: string) =>
+  Object.keys(st.curves).filter((id) => id.startsWith(`${prefix}${name}@`) && present(st, id)).sort()
+    .map((id) => id.slice(`${prefix}${name}@`.length));
+
+/**
+ * The vehicle-frame points of a curve that resolve, with their traced index. Observations on photos without an ok
+ * camera are skipped; a point that resolves from none of them goes to `unresolved` as `${curveId}#${index}`.
+ */
+function solveCurve(ctx: Ctx, curve: TracedCurve, c: Constraint, surface?: THREE.Object3D): { p: Vec3; k: number }[] {
+  const out: { p: Vec3; k: number }[] = [];
+  curve.points.forEach((pt, k) => {
+    const obs: Observation[] = pt.obs.flatMap((o) => {
+      const cam = ctx.cams.get(o.photo);
+      return cam?.ok ? [{ camera: cam.camera, px: o.px, weight: ctx.weights.get(o.photo) ?? 0 }] : [];
+    });
+    const r = solvePoint(obs, c, surface);
+    if (r.ok) out.push({ p: r.p, k });
+    else ctx.unresolved.push(`${curve.id}#${k}`);
+  });
+  if (out.length < 2) ctx.errors.push(`Curve '${curve.id}' has ${out.length} resolved point(s); it needs at least 2.`);
+  return out;
+}
+
+/** Solve a curve under its param constraint; error when a param is missing. */
+function solveParamCurve(ctx: Ctx, id: string, surface?: THREE.Object3D): { p: Vec3; k: number }[] {
+  const c = constraintFor(id, ctx.stage.params, ctx.type);
+  if (!c) {
+    ctx.errors.push(`Curve '${id}' needs its plane: set its height or depth param.`);
+    return [];
+  }
+  return solveCurve(ctx, ctx.stage.curves[id], c, surface);
+}
+
+function pinned(ctx: Ctx, what: string, from: Vec2, to: Vec2, why: string) {
+  const m = Math.hypot(from[0] - to[0], from[1] - to[1]);
+  if (m > PIN_WARN_M) ctx.warnings.push(`${what} was moved ${cm(m)} ${why}.`);
+}
+
+/**
+ * A (d, v) curve over d = 0..start: sorted by d, cut at start, its first point pinned to d = 0 and its value at start
+ * pinned to `endV` (the cross-section). A curve that stops short of start is extended to (start, endV).
+ */
+function spanCurve(ctx: Ctx, id: string, raw: Vec2[], start: number, endV: number): Vec2[] {
+  if (raw.length < 2) return []; // already reported
+  const sorted = raw.slice().sort((a, b) => a[0] - b[0]);
+  const first = sorted[0]; // before the clamp, so a point traced past the extreme is reported
+  let pts = sorted.map(([dd, v]): Vec2 => [Math.max(0, dd), v]);
+  const cut = pts.findIndex((p) => p[0] >= start);
+  if (cut === 0) {
+    ctx.errors.push(`Curve '${id}' lies beyond the end region start (d = ${start}).`);
+    return pts;
+  }
+  if (cut > 0) {
+    const [a, b] = [pts[cut - 1], pts[cut]];
+    const v = b[0] - a[0] > 0 ? a[1] + ((b[1] - a[1]) * (start - a[0])) / (b[0] - a[0]) : b[1];
+    pts = [...pts.slice(0, cut), [start, v]];
+  }
+  pts[0] = [0, first[1]];
+  pinned(ctx, `The first point of '${id}'`, first, pts[0], 'to the vehicle end (d = 0)');
+  const last = pts[pts.length - 1];
+  if (start - last[0] > PIN_WARN_M) {
+    pts.push([start, endV]);
+    ctx.warnings.push(`'${id}' stops ${cm(start - last[0])} short of the end region start; it was extended to meet the cross-section.`);
+  } else {
+    pts[pts.length - 1] = [start, endV];
+    pinned(ctx, `The last point of '${id}'`, last, pts[pts.length - 1], 'to meet the cross-section');
+  }
+  return pts;
+}
+
+/** A (z, y) half outline in traced order, bottom first, both ends pinned to the centre plane. */
+function centredOutline(ctx: Ctx, id: string, raw: Vec2[]): Vec2[] {
+  const pts = raw.map(([z, y]): Vec2 => [Math.abs(z), y]);
+  if (pts.length && pts[0][1] > pts[pts.length - 1][1]) pts.reverse();
+  for (const k of pts.length ? [0, pts.length - 1] : []) {
+    const was = pts[k];
+    pts[k] = [0, was[1]];
+    pinned(ctx, `An end point of '${id}'`, was, pts[k], 'to the centre plane');
+  }
+  return pts;
+}
+
+// ---------- silhouette ----------
+
+function solveEnd(ctx: Ctx, end: 'front' | 'rear'): EndSilhouette | undefined {
+  const { type, stage: st } = ctx;
+  const prefix = end === 'rear' ? 'rear:' : '';
+  const n0 = ctx.errors.length;
+  for (const id of ['sideTop', 'sideBottom', 'endOutline']) {
+    if (!present(st, prefix + id)) ctx.errors.push(`Trace the curve '${prefix}${id}'.`);
+  }
+  const planKeys = repeats(st, prefix, 'plan');
+  if (planKeys.length === 0) ctx.errors.push(`Trace at least one plan curve ('${prefix}plan@0').`);
+  if (ctx.errors.length > n0) return undefined;
+
+  const i = end === 'front' ? 0 : type.sections.length - 1;
+  const start = num(st.params[`${prefix}start`]) ?? endRegionStart(type, i);
+  if (start === undefined || !(start > 0)) {
+    ctx.errors.push(`Set the ${end} end region start ('${prefix}start').`);
+    return undefined;
+  }
+  const xEnd = endX(type, end);
+  const toD = (x: number) => (end === 'front' ? xEnd - x : x - xEnd);
+  const ys = type.crossSection.map((p) => p[1]);
+
+  const side = (id: string, endV: number) =>
+    spanCurve(ctx, prefix + id, solveParamCurve(ctx, prefix + id).map(({ p }): Vec2 => [toD(p[0]), p[1]]), start, endV);
+  const sideTop = side('sideTop', Math.max(...ys));
+  const sideBottom = side('sideBottom', Math.min(...ys));
+
+  const plan = planKeys.map((k) => {
+    const id = `${prefix}plan@${k}`;
+    const y = num(st.params[`${prefix}planY_${k}`]) ?? NaN;
+    const hw = halfWidthAt(type.crossSection, y);
+    if (hw === undefined) {
+      ctx.errors.push(`Curve '${id}': its height ${prefix}planY_${k} = ${y} is not on the cross-section.`);
+      return { y, half: [] };
+    }
+    return { y, half: spanCurve(ctx, id, solveParamCurve(ctx, id).map(({ p }): Vec2 => [toD(p[0]), Math.abs(p[2])]), start, hw) };
+  }).sort((a, b) => a.y - b.y);
+
+  const outline = (id: string) => centredOutline(ctx, id, solveParamCurve(ctx, id).map(({ p }): Vec2 => [p[2], p[1]]));
+  const endOutline = outline(`${prefix}endOutline`);
+  const sections = repeats(st, prefix, 'section').map((k) => {
+    const id = `${prefix}section@${k}`;
+    const dd = num(st.params[`${prefix}sectionD_${k}`]) ?? NaN;
+    if (!(dd > 0 && dd < start)) ctx.errors.push(`Curve '${id}': its depth ${prefix}sectionD_${k} must lie between 0 and start ${start}.`);
+    return { d: dd, outline: outline(id) };
+  }).sort((a, b) => a.d - b.d);
+
+  return ctx.errors.length > n0 ? undefined : { start, sideTop, sideBottom, plan, endOutline, sections };
+}
+
+export function solveSilhouette(d: TypeDraft, type: VehicleType): StageSolve<DetailSilhouette> {
+  const st = d.detail?.stages.silhouette;
+  if (!st) return { ok: false, errors: ['Trace the silhouette curves first.'] };
+  const ctx = context(d, type, st);
+  const front = solveEnd(ctx, 'front');
+  const rear = st.params.rearSameAsFront === false ? solveEnd(ctx, 'rear') : undefined;
+  if (ctx.errors.length || !front) return { ok: false, errors: ctx.errors };
+  return { ok: true, value: rear ? { front, rear } : { front }, unresolved: ctx.unresolved, warnings: ctx.warnings };
+}
+
+// ---------- parts ----------
+
+/** The stage, the frozen silhouette and its envelope; or the errors that block a part stage. */
+function partContext(d: TypeDraft, type: VehicleType, stage: 'bumper' | 'frontPanel'): { ctx: Ctx; shell: THREE.Mesh } | { errors: string[] } {
+  const sil = d.detail?.stages.silhouette?.frozen?.silhouette;
+  const st = d.detail?.stages[stage];
+  const errors: string[] = [];
+  if (!sil) errors.push('Freeze the silhouette first: parts snap to it.');
+  if (!st) errors.push(`Trace the ${stage} curves first.`);
+  if (!sil || !st) return { errors };
+  return { ctx: context(d, type, st), shell: envelopeShell(type, sil) };
+}
+
+/** Rear copies follow the stage param `rearSameAsFront`, default true. */
+const rearCopy = (st: StageState) => st.params.rearSameAsFront !== false;
+
+/** Radius of the circle through three (d, z) points; Infinity when they are collinear. */
+function circumradius(a: Vec2, b: Vec2, c: Vec2): number {
+  const ab = Math.hypot(b[0] - a[0], b[1] - a[1]), bc = Math.hypot(c[0] - b[0], c[1] - b[1]), ca = Math.hypot(a[0] - c[0], a[1] - c[1]);
+  const area2 = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  return area2 > 1e-12 ? (ab * bc * ca) / (2 * area2) : Infinity;
+}
+
+export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPartDef> {
+  const pc = partContext(d, type, 'bumper');
+  if ('errors' in pc) return { ok: false, errors: pc.errors };
+  const { ctx, shell } = pc;
+  const st = ctx.stage;
+  for (const id of ['profile', 'path']) if (!present(st, id)) ctx.errors.push(`Trace the curve '${id}'.`);
+  if (ctx.errors.length) return { ok: false, errors: ctx.errors };
+
+  const xEnd = endX(type, 'front');
+  const prof = solveParamCurve(ctx, 'profile');
+  const rawPath = solveParamCurve(ctx, 'path').map(({ p }): Vec2 => [xEnd - p[0], Math.abs(p[2])]);
+  if (prof.length < 3) ctx.errors.push(`Curve 'profile' needs at least 3 resolved points (has ${prof.length}).`);
+  if (ctx.errors.length) return { ok: false, errors: ctx.errors };
+
+  // profile in (d, y); sharp indices follow the points that resolved
+  let pts = prof.map(({ p }): Vec2 => [xEnd - p[0], p[1]]);
+  const sharp = st.curves.profile.sharp.map((k) => prof.findIndex((q) => q.k === k)).filter((j) => j >= 0);
+
+  // path from z = 0 outward
+  if (rawPath[0][1] > rawPath[rawPath.length - 1][1]) rawPath.reverse();
+  const z0 = rawPath[0];
+  rawPath[0] = [z0[0], 0];
+  pinned(ctx, "The first point of 'path'", z0, rawPath[0], 'to the centre plane');
+
+  // Snap: the profile's most forward point rides on the envelope at its own height.
+  let minK = 0;
+  pts.forEach((p, k) => (p[0] < pts[minK][0] ? (minK = k) : 0));
+  const yFront = pts[minK][1];
+  const path = rawPath.map(([dd, z], k): Vec2 => {
+    const e = envelopeD(shell, type, yFront, z);
+    if (e === undefined) {
+      ctx.warnings.push(`Path point ${k} (z = ${z.toFixed(3)} m) is outside the silhouette at the bumper's height; it was not snapped.`);
+      return [dd, z];
+    }
+    return [e, z];
+  });
+  const shift = path[0][0] - pts[minK][0];
+  pts = pts.map(([dd, y]): Vec2 => [dd + shift, y]);
+
+  // A profile deeper than the path's tightest bend folds the swept surface over itself.
+  const depth = Math.max(...pts.map((p) => p[0])) - pts[minK][0];
+  const full: Vec2[] = [...path.slice(1).reverse().map(([dd, z]): Vec2 => [dd, -z]), ...path];
+  let minR = Infinity;
+  for (let k = 1; k + 1 < full.length; k++) minR = Math.min(minR, circumradius(full[k - 1], full[k], full[k + 1]));
+  if (depth > minR) {
+    ctx.warnings.push(`The path bends tighter (radius ${cm(minR)}) than the profile is deep (${cm(depth)}); the bumper may fold over itself there.`);
+  }
+
+  return {
+    ok: true,
+    value: { id: 'bumper', kind: 'bumper', end: 'front', rearCopy: rearCopy(st), profile: { pts, sharp }, path },
+    unresolved: ctx.unresolved,
+    warnings: ctx.warnings,
+  };
+}
+
+export function solveFrontPanel(d: TypeDraft, type: VehicleType): StageSolve<PatchPartDef> {
+  const pc = partContext(d, type, 'frontPanel');
+  if ('errors' in pc) return { ok: false, errors: pc.errors };
+  const { ctx, shell } = pc;
+  const st = ctx.stage;
+  const order = (k: string) => num(st.params[`order_${k}`]) ?? (Number.isFinite(Number(k)) ? Number(k) : Infinity);
+  const keys = repeats(st, '', 'curve').sort((a, b) => order(a) - order(b) || (a < b ? -1 : 1));
+  if (keys.length < MIN_PANEL_CURVES) {
+    const want = Array.from({ length: MIN_PANEL_CURVES }, (_, k) => `'curve@${k}'`).join(', ');
+    return { ok: false, errors: [`Trace at least ${MIN_PANEL_CURVES} panel curves (${want}); ${keys.length} traced.`] };
+  }
+  if (present(st, 'hood')) ctx.warnings.push("The hood curve is not built yet; it is ignored.");
+
+  const xEnd = endX(type, 'front');
+  const curves = keys.map((k) => {
+    const id = `curve@${k}`;
+    const c = st.curves[id];
+    const pts = solveCurve(ctx, c, c.constraint, shell).map(({ p }): Vec3 => [xEnd - p[0], p[1], Math.abs(p[2])]);
+    if (pts.length && pts[0][2] > pts[pts.length - 1][2]) pts.reverse();
+    if (pts.length) {
+      const was = pts[0];
+      pts[0] = [was[0], was[1], 0];
+      pinned(ctx, `The first point of '${id}'`, [was[2], 0], [0, 0], 'to the centre plane');
+    }
+    return { pts, sharp: st.params[`sharp_${k}`] === true };
+  });
+  if (ctx.errors.length) return { ok: false, errors: ctx.errors };
+  const thickness = num(st.params.thickness) ?? PANEL_THICKNESS;
+  return {
+    ok: true,
+    value: { id: 'frontPanel', kind: 'frontPanel', end: 'front', rearCopy: rearCopy(st), curves, thickness },
+    unresolved: ctx.unresolved,
+    warnings: ctx.warnings,
+  };
+}

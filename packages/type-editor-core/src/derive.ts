@@ -1,6 +1,7 @@
 import { buildRigWithReport } from '@vs/rig-builder';
 import {
   validateType,
+  type DetailPartDef,
   type DoorDef,
   type LightName,
   type NoseDef,
@@ -11,6 +12,7 @@ import {
 } from '@vs/vehicle-type';
 import { endFrame, sideFrame } from './calibrate';
 import { LIGHT_COLORS, WARN_TOL } from './defaults';
+import { STAGE_TEMPLATE, skeletonKey, type DetailDraft } from './detailDraft';
 import type { Px, TypeDraft } from './draft';
 import { rigIssue, validationIssue } from './issues';
 import { deriveLayout, type Layout, type Warning } from './layout';
@@ -423,6 +425,9 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
     sections,
   });
 
+  // ---- Detail: the last frozen value of every stage (in-progress curves never reach the type).
+  if (d.detail) applyDetail(d.detail, type, base, warn);
+
   // ---- Checks.
   const v = validateType(type);
   let ok = v.ok;
@@ -472,4 +477,37 @@ function fit(cs: Vec2[], width: number, height: number): { cs: Vec2[]; rescaled:
   const maxY = Math.max(...cs.map((p) => p[1]));
   if (Math.abs(2 * maxZ - width) <= SCHEMA_EPS && Math.abs(maxY - height) <= SCHEMA_EPS) return { cs, rescaled: false };
   return { cs: normalise(cs, width, height), rescaled: true };
+}
+
+/**
+ * Puts the frozen stages into `type.detail`: the silhouette and the parts of every stage that has a frozen value,
+ * whatever its status (an unfrozen stage keeps its last frozen value). Parts keep the base's order (by id), the rest
+ * follow in stage order. Without stages, `base.detail` (already on `type`) passes through. Warns about stages that
+ * need a check and about a skeleton that changed since the detail was traced.
+ */
+function applyDetail(det: DetailDraft, type: VehicleType, base: VehicleType | undefined, warn: (code: Warning['code'], step: Warning['step'], message: string) => void): void {
+  const stages = STAGE_TEMPLATE.flatMap((id) => {
+    const st = det.stages[id];
+    return st ? [{ id, st }] : [];
+  });
+  if (stages.length > 0) {
+    const silhouette = stages.find((s) => s.st.frozen?.silhouette)?.st.frozen?.silhouette;
+    const parts: DetailPartDef[] = stages.flatMap((s) => s.st.frozen?.parts ?? []);
+    const baseOrder = (base?.detail?.parts ?? []).map((p) => p.id);
+    const rank = (p: DetailPartDef) => {
+      const k = baseOrder.indexOf(p.id);
+      return k < 0 ? baseOrder.length : k;
+    };
+    const ordered = parts.map((p, k) => ({ p, k })).sort((a, b) => rank(a.p) - rank(b.p) || a.k - b.k).map((x) => x.p);
+    if (silhouette || ordered.length) type.detail = structuredClone({ ...(silhouette ? { silhouette } : {}), parts: ordered });
+    else delete type.detail;
+    for (const { id, st } of stages) {
+      if (st.needsCheck && st.frozen) {
+        warn('detail-needs-check', 'check', `The detail stage '${id}' needs a check: an earlier stage or the skeleton changed after it was frozen.`);
+      }
+    }
+  }
+  if (det.skeletonKey !== skeletonKey(type)) {
+    warn('detail-skeleton-changed', 'check', 'The skeleton (sizes, sections, doors or cross-section) changed since the detail shape was traced; check every detail stage.');
+  }
 }

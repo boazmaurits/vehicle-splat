@@ -1,0 +1,333 @@
+import { describe, expect, it } from 'vitest';
+import { silhouetteRingAt } from '@vs/rig-builder';
+import { gvb15g, validateType, type DetailSilhouette, type Vec2, type Vec3, type VehicleDetail, type VehicleType } from '@vs/vehicle-type';
+import { draftToType } from '../src/derive';
+import { detailReducer, newDetailDraft, skeletonKey, type StageId, type StageState } from '../src/detailDraft';
+import { photoCameras, solveBumper, solveFrontPanel, solveSilhouette } from '../src/detailSolve';
+import { newDraft, type FrontCalib, type SideCalib, type TypeDraft } from '../src/draft';
+import { draftFromType } from '../src/inverse';
+import {
+  CAMS, FOLD, PATH_Y, TRUTH, TRUTH_BUMPER, TRUTH_PANEL, TRUTH_SIL, clicksFor, photos, rayD, shellOf, type Clicks,
+} from './fixtures/synthetic-front';
+
+const withDetail = (detail: VehicleDetail): VehicleType => ({ ...structuredClone(gvb15g), detail: structuredClone(detail) });
+
+const SIDE: SideCalib = { front: [52, 966], rear: [2530, 966], rail: [[400, 966], [2100, 966]] };
+const FRONT: FrontCalib = { left: [200, 1000], right: [1400, 1000], rail: [[200, 1000], [1400, 1000]] };
+const IMAGES = { side: { key: 's', width: 2576, height: 1200, name: 'side.png' } };
+
+const stage = (c: Clicks, extra: Partial<StageState> = {}): StageState => ({
+  status: 'inProgress',
+  needsCheck: false,
+  curves: Object.fromEntries(c.curves.map((x) => [x.id, x])),
+  params: c.params,
+  ...extra,
+});
+const frozenSil = (sil: DetailSilhouette): StageState => ({ status: 'frozen', needsCheck: false, curves: {}, params: {}, frozen: { silhouette: sil } });
+function draft(stages: Partial<Record<StageId, StageState>>): TypeDraft {
+  const d = newDraft('gvb-15g', 'GVB 15G');
+  d.detail = { ...newDetailDraft(gvb15g), photos: photos(), stages };
+  return d;
+}
+
+/** Distance from p to the polyline. */
+function distToPolyline(p: Vec3, line: Vec3[]): number {
+  let best = Infinity;
+  for (let k = 1; k < line.length; k++) {
+    const a = line[k - 1], b = line[k];
+    const ab = [0, 1, 2].map((i) => b[i] - a[i]);
+    const ap = [0, 1, 2].map((i) => p[i] - a[i]);
+    const l2 = ab.reduce((s, v) => s + v * v, 0);
+    const t = l2 > 0 ? Math.min(1, Math.max(0, ab.reduce((s, v, i) => s + v * ap[i], 0) / l2)) : 0;
+    best = Math.min(best, Math.hypot(...[0, 1, 2].map((i) => ap[i] - t * ab[i])));
+  }
+  return best;
+}
+const v3 = (pts: Vec2[]): Vec3[] => pts.map(([a, b]) => [a, b, 0]);
+
+describe('stage solvers on a synthetic 15G front', () => {
+  it('calibrates the three photos from skeleton points', () => {
+    const cams = photoCameras(draft({}), gvb15g);
+    expect([...cams.keys()].sort()).toEqual(['front', 'q34', 'side']);
+    for (const r of cams.values()) expect(r.ok && r.rms < 0.01).toBe(true);
+  });
+
+  it('silhouette from synthetic clicks matches truth', () => {
+    const r = solveSilhouette(draft({ silhouette: stage(clicksFor('silhouette')) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.unresolved).toEqual([]);
+    expect(r.warnings).toEqual([]);
+    const s = r.value.front;
+    expect(r.value.rear).toBeUndefined();
+    expect(s.start).toBe(TRUTH_SIL.start); // defaults to the nose length
+    expect(s.sections.map((x) => x.d)).toEqual([0.8]);
+    expect(s.plan.map((x) => x.y)).toEqual([1.0, 2.6]);
+    // the built rings at every station
+    const us = Array.from({ length: 40 }, (_, k) => k / 39);
+    for (let k = 0; k <= 44; k++) {
+      const dd = (TRUTH_SIL.start * k) / 44;
+      const want = silhouetteRingAt(gvb15g.crossSection, TRUTH_SIL, dd, us);
+      const got = silhouetteRingAt(gvb15g.crossSection, s, dd, us);
+      got.forEach((p, j) => expect(Math.hypot(p[0] - want[j][0], p[1] - want[j][1])).toBeLessThan(0.002));
+    }
+    // and the traced curves themselves
+    for (const [a, b] of [[s.sideTop, TRUTH_SIL.sideTop], [s.sideBottom, TRUTH_SIL.sideBottom], [s.endOutline, TRUTH_SIL.endOutline]]) {
+      for (const p of v3(a)) expect(distToPolyline(p, v3(b))).toBeLessThan(0.002);
+    }
+  });
+
+  it('bumper from synthetic clicks matches truth and touches the envelope', () => {
+    const sil = solveSilhouette(draft({ silhouette: stage(clicksFor('silhouette')) }), gvb15g);
+    if (!sil.ok) throw new Error(sil.errors.join('; '));
+    const r = solveBumper(draft({ silhouette: frozenSil(sil.value), bumper: stage(clicksFor('bumper')) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.unresolved).toEqual([]);
+    const b = r.value;
+    expect(b).toMatchObject({ id: 'bumper', kind: 'bumper', end: 'front', rearCopy: true });
+    expect(b.profile.sharp).toEqual(TRUTH_BUMPER.profile.sharp);
+    expect(b.profile.pts.length).toBe(TRUTH_BUMPER.profile.pts.length);
+    b.profile.pts.forEach((p, k) => expect(Math.hypot(p[0] - TRUTH_BUMPER.profile.pts[k][0], p[1] - TRUTH_BUMPER.profile.pts[k][1])).toBeLessThan(0.002));
+    expect(b.path.length).toBe(TRUTH_BUMPER.path.length);
+    b.path.forEach((p, k) => expect(Math.hypot(p[0] - TRUTH_BUMPER.path[k][0], p[1] - TRUTH_BUMPER.path[k][1])).toBeLessThan(0.002));
+    expect(b.path[0][1]).toBe(0);
+    // the bumper's front line (its min-d profile point swept along the path) lies on the frozen envelope
+    const shell = shellOf(sil.value);
+    for (const [dd, z] of b.path) expect(Math.abs(dd - rayD(shell, PATH_Y, z))).toBeLessThan(0.002);
+  });
+
+  it('bumper snap ignores the traced depth and warns about a bend tighter than the profile', () => {
+    const c = clicksFor('bumper');
+    // trace the path 5 cm inside the bumper: the snap still puts it on the envelope
+    const path = c.curves.find((x) => x.id === 'path')!;
+    path.points = TRUTH_BUMPER.path.map(([dd, z]) => ({
+      obs: (['front', 'q34'] as const).map((k) => ({ photo: CAMS[k].image.key, px: CAMS[k].project([15 - dd - 0.05, PATH_Y, z]) })),
+    }));
+    const r = solveBumper(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), bumper: stage(c) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    r.value.path.forEach((p, k) => expect(Math.abs(p[0] - TRUTH_BUMPER.path[k][0])).toBeLessThan(0.002));
+    // the flat front turns into the curved side within a few cm: tighter than the 24 cm deep profile
+    expect(r.warnings.some((w) => w.includes('bend'))).toBe(true);
+  });
+
+  it('front panel passes through traced folds', () => {
+    const r = solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage(clicksFor('frontPanel')) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.unresolved).toEqual([]);
+    const p = r.value;
+    expect(p).toMatchObject({ id: 'frontPanel', kind: 'frontPanel', end: 'front', rearCopy: true, thickness: 0.004 });
+    expect(p.curves.map((c) => c.sharp)).toEqual([false, true, false]); // the crease at the fold is kept
+    p.curves.forEach((c, k) => {
+      expect(c.pts.length).toBe(TRUTH_PANEL.curves[k].pts.length);
+      expect(c.pts[0][2]).toBe(0);
+      c.pts.forEach((q, j) => expect(Math.hypot(...[0, 1, 2].map((i) => q[i] - TRUTH_PANEL.curves[k].pts[j][i]))).toBeLessThan(0.002));
+    });
+    // the fold, triangulated from two photos, also lies on the envelope
+    for (const q of p.curves[FOLD].pts) expect(distToPolyline(q, TRUTH_PANEL.curves[FOLD].pts)).toBeLessThan(0.002);
+  });
+
+  it('missing required curves block solving', () => {
+    const sil = clicksFor('silhouette');
+    const r = solveSilhouette(draft({ silhouette: stage({ curves: sil.curves.filter((c) => c.id === 'sideTop'), params: sil.params }) }), gvb15g);
+    expect(r.ok).toBe(false);
+    if (!r.ok) for (const id of ['sideBottom', 'plan@0', 'endOutline']) expect(r.errors.some((e) => e.includes(id))).toBe(true);
+
+    const b = clicksFor('bumper');
+    const rb = solveBumper(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), bumper: stage({ curves: b.curves.filter((c) => c.id !== 'path'), params: b.params }) }), gvb15g);
+    expect(rb.ok).toBe(false);
+    if (!rb.ok) expect(rb.errors.some((e) => e.includes('path'))).toBe(true);
+    // the bumper needs a frozen silhouette
+    const rn = solveBumper(draft({ bumper: stage(b) }), gvb15g);
+    expect(rn.ok).toBe(false);
+    if (!rn.ok) expect(rn.errors.some((e) => e.includes('silhouette'))).toBe(true);
+
+    const f = clicksFor('frontPanel');
+    const rf = solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage({ curves: f.curves.slice(0, 2), params: f.params }) }), gvb15g);
+    expect(rf.ok).toBe(false);
+    if (!rf.ok) expect(rf.errors.some((e) => e.includes('curve@'))).toBe(true);
+  });
+
+  it('unresolved points are listed, not dropped', () => {
+    const f = clicksFor('frontPanel');
+    const fold = f.curves[FOLD];
+    fold.points[3] = { obs: fold.points[3].obs.slice(0, 1) }; // a free point seen in one photo only
+    const r = solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage(f) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.unresolved).toEqual([`curve@${FOLD}#3`]);
+    expect(r.value.curves[FOLD].pts.length).toBe(fold.points.length - 1);
+    expect(r.value.curves[FOLD].pts.flat().every(Number.isFinite)).toBe(true);
+  });
+
+  it('observations on an uncalibrated photo are skipped', () => {
+    const d = draft({ silhouette: stage(clicksFor('silhouette')) });
+    d.detail!.photos = d.detail!.photos.filter((p) => p.image.key !== 'side'); // sideTop / sideBottom keep only q34
+    const r = solveSilhouette(d, gvb15g);
+    expect(r.ok).toBe(true);
+    d.detail!.photos = d.detail!.photos.filter((p) => p.image.key === 'front'); // now nothing sees sideTop
+    const r2 = solveSilhouette(d, gvb15g);
+    expect(r2.ok).toBe(false);
+    if (!r2.ok) expect(r2.errors.some((e) => e.includes('sideTop'))).toBe(true);
+  });
+});
+
+describe('pins and the rear', () => {
+  /** sideTop clicks from these (d, y) points, seen by the side and 3/4 photos. */
+  const sideTopFrom = (pts: Vec2[]) => {
+    const c = clicksFor('silhouette');
+    const top = c.curves.find((x) => x.id === 'sideTop')!;
+    top.points = pts.map(([dd, y]) => ({
+      obs: (['side', 'q34'] as const).map((k) => ({ photo: CAMS[k].image.key, px: CAMS[k].project([15 - dd, y, 0]) })),
+    }));
+    return c;
+  };
+
+  it('pins the silhouette to the cross-section and reports pins over 1 cm', () => {
+    // ends 3 cm under the roof, and starts 2 cm past the extreme
+    const r = solveSilhouette(draft({ silhouette: stage(sideTopFrom([[-0.02, 3.2], [0.5, 3.42], [1.2, 3.55], [2.2, 3.57]])) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    const top = r.value.front.sideTop;
+    expect(top[0]).toEqual([0, expect.closeTo(3.2, 6)]);
+    expect(top[top.length - 1]).toEqual([2.2, 3.6]);
+    expect(r.warnings).toHaveLength(2);
+    expect(r.warnings.every((w) => w.includes("'sideTop'"))).toBe(true);
+    expect(validateType(withDetail({ silhouette: r.value, parts: [] })).ok).toBe(true);
+  });
+
+  it('extends a curve that stops short of start', () => {
+    const r = solveSilhouette(draft({ silhouette: stage(sideTopFrom([[0, 3.2], [0.5, 3.42], [1.2, 3.55]])) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.value.front.sideTop.slice(-2)).toEqual([[expect.closeTo(1.2, 6), expect.closeTo(3.55, 6)], [2.2, 3.6]]);
+    expect(r.warnings.some((w) => w.includes('short'))).toBe(true);
+  });
+
+  it('solves a rear traced on its own', () => {
+    const f = clicksFor('silhouette'), b = clicksFor('silhouette', 'rear');
+    const st = stage({ curves: [...f.curves, ...b.curves], params: { ...f.params, ...b.params, rearSameAsFront: false } });
+    const r = solveSilhouette(draft({ silhouette: st }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    const rear = r.value.rear!;
+    expect(rear.start).toBe(TRUTH_SIL.start);
+    expect(rear.sections.map((x) => x.d)).toEqual([0.8]);
+    const us = Array.from({ length: 40 }, (_, k) => k / 39);
+    for (let k = 0; k <= 22; k++) {
+      const dd = (TRUTH_SIL.start * k) / 22;
+      const want = silhouetteRingAt(gvb15g.crossSection, TRUTH_SIL, dd, us);
+      silhouetteRingAt(gvb15g.crossSection, rear, dd, us).forEach((p, j) => expect(Math.hypot(p[0] - want[j][0], p[1] - want[j][1])).toBeLessThan(0.002));
+    }
+    // without its rear curves, the rear is required
+    const r2 = solveSilhouette(draft({ silhouette: stage({ curves: f.curves, params: { ...f.params, rearSameAsFront: false } }) }), gvb15g);
+    expect(r2.ok).toBe(false);
+    if (!r2.ok) expect(r2.errors.some((e) => e.includes('rear:sideTop'))).toBe(true);
+  });
+});
+
+describe('end to end', () => {
+  it('solved and frozen stages derive a valid type that builds', () => {
+    const d = draftFromType(gvb15g, SIDE, FRONT, IMAGES);
+    d.detail = { ...newDetailDraft(gvb15g), photos: photos() };
+    const trace = (s: StageId, c: Clicks) => {
+      for (const curve of c.curves) d.detail = detailReducer(d.detail!, { type: 'setCurve', stage: s, curve });
+      for (const [key, value] of Object.entries(c.params)) d.detail = detailReducer(d.detail!, { type: 'setParam', stage: s, key, value });
+    };
+    trace('silhouette', clicksFor('silhouette'));
+    const sil = solveSilhouette(d, draftToType(d).type);
+    if (!sil.ok) throw new Error(sil.errors.join('; '));
+    d.detail = detailReducer(d.detail!, { type: 'freeze', stage: 'silhouette', frozen: { silhouette: sil.value } });
+    trace('bumper', clicksFor('bumper'));
+    const bumper = solveBumper(d, draftToType(d).type);
+    if (!bumper.ok) throw new Error(bumper.errors.join('; '));
+    d.detail = detailReducer(d.detail!, { type: 'freeze', stage: 'bumper', frozen: { parts: [bumper.value] } });
+    trace('frontPanel', clicksFor('frontPanel'));
+    const panel = solveFrontPanel(d, draftToType(d).type);
+    if (!panel.ok) throw new Error(panel.errors.join('; '));
+    d.detail = detailReducer(d.detail!, { type: 'freeze', stage: 'frontPanel', frozen: { parts: [panel.value] } });
+
+    const r = draftToType(d);
+    expect(r.ok).toBe(true);
+    expect(r.warnings.filter((w) => w.code === 'validation' || w.code === 'rig' || w.code.startsWith('detail-'))).toEqual([]);
+    expect(r.type.detail).toEqual({ silhouette: sil.value, parts: [bumper.value, panel.value] });
+  });
+});
+
+describe('detail derive', () => {
+  const base = () => draftFromType(gvb15g, SIDE, FRONT, IMAGES);
+
+  it('derived type carries frozen stages only', () => {
+    const d = base();
+    d.detail = {
+      ...newDetailDraft(gvb15g),
+      stages: { silhouette: frozenSil({ front: TRUTH_SIL }), bumper: stage(clicksFor('bumper')) },
+    };
+    const { type, ok } = draftToType(d);
+    expect(ok).toBe(true);
+    expect(type.detail).toEqual({ silhouette: { front: TRUTH_SIL }, parts: [] });
+    // an unfrozen stage keeps its last frozen value in the type
+    d.detail.stages.bumper = stage(clicksFor('bumper'), { frozen: { parts: [TRUTH_BUMPER] } });
+    expect(draftToType(d).type.detail).toEqual({ silhouette: { front: TRUTH_SIL }, parts: [TRUTH_BUMPER] });
+    // nothing frozen: no detail
+    d.detail.stages = { silhouette: stage(clicksFor('silhouette')) };
+    expect(draftToType(d).type.detail).toBeUndefined();
+  });
+
+  it('unedited re-save of a type with detail is a no-op', () => {
+    const t = withDetail(TRUTH);
+    const d = draftFromType(t, SIDE, FRONT, IMAGES);
+    expect(d.detail?.skeletonKey).toBe(skeletonKey(t));
+    for (const s of ['silhouette', 'bumper', 'frontPanel'] as const) {
+      expect(d.detail?.stages[s]).toMatchObject({ status: 'frozen', needsCheck: false, curves: {} });
+    }
+    const r = draftToType(d);
+    expect(r.ok).toBe(true);
+    expect(r.type).toEqual(t);
+    expect(r.warnings.filter((w) => w.code.startsWith('detail-'))).toEqual([]);
+    // the part order of the base is kept
+    const swapped = withDetail({ ...TRUTH, parts: [TRUTH_PANEL, TRUTH_BUMPER] });
+    expect(draftToType(draftFromType(swapped, SIDE, FRONT, IMAGES)).type).toEqual(swapped);
+  });
+
+  it('a draft without detail stages passes base.detail through', () => {
+    const t = withDetail(TRUTH);
+    const d = draftFromType(t, SIDE, FRONT, IMAGES);
+    delete d.detail;
+    expect(draftToType(d).type).toEqual(t);
+    expect(draftFromType(gvb15g, SIDE, FRONT, IMAGES).detail).toBeUndefined();
+  });
+
+  it('frozen bumper unchanged after silhouette unfreeze', () => {
+    const d = draftFromType(withDetail(TRUTH), SIDE, FRONT, IMAGES);
+    const before = draftToType(d);
+    d.detail = detailReducer(d.detail!, { type: 'unfreeze', stage: 'silhouette' });
+    const after = draftToType(d);
+    expect(after.type.detail?.parts).toEqual(before.type.detail?.parts);
+    expect(after.type.detail).toEqual(before.type.detail);
+    const checks = after.warnings.filter((w) => w.code === 'detail-needs-check');
+    expect(checks.map((w) => w.step)).toEqual(['check', 'check']);
+    expect(checks.map((w) => w.message).join(' ')).toMatch(/bumper.*frontPanel/);
+  });
+
+  it('a changed skeleton is reported', () => {
+    const d = draftFromType(withDetail(TRUTH), SIDE, FRONT, IMAGES);
+    d.detail!.skeletonKey = 'old';
+    expect(draftToType(d).warnings.some((w) => w.code === 'detail-skeleton-changed' && w.step === 'check')).toBe(true);
+  });
+
+  it('plan 2 photos use the plan 2 calibrations', () => {
+    const d = base();
+    d.images.front = { key: 'f', width: 1600, height: 1200, name: 'front.png' };
+    d.detail = {
+      ...newDetailDraft(gvb15g),
+      photos: [
+        { image: IMAGES.side, source: 'real', calib: { kind: 'plan2', view: 'side' } },
+        { image: d.images.front, source: 'gemini', calib: { kind: 'plan2', view: 'front' } },
+        { image: { key: 'r', width: 10, height: 10, name: 'r.png' }, source: 'real', calib: { kind: 'plan2', view: 'rear' } },
+      ],
+    };
+    const cams = photoCameras(d, gvb15g);
+    const side = cams.get('s'), front = cams.get('f');
+    if (!side?.ok || !front?.ok) throw new Error('plan 2 cameras');
+    expect(side.camera.kind).toBe('ortho');
+    // a point on the centre plane projects to the side calibration's front corner at rail height
+    expect(side.camera.project([15, 0, 0])[0]).toBeCloseTo(SIDE.front[0], 6);
+    expect(front.camera.kind).toBe('ortho');
+    expect(cams.get('r')?.ok).toBe(false); // no rear calibration
+  });
+});

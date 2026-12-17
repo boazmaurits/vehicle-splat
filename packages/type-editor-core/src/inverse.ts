@@ -3,6 +3,7 @@ import type { EndFrame } from './calibrate';
 import { endFrame, sideFrame } from './calibrate';
 import { DEFAULT_NOSE_WIDTH_SCALE_TIP, DOUBLE_DOOR_MIN } from './defaults';
 import { newDraft, type DoorGuide, type EndGuides, type FrontCalib, type Px, type Rect, type SideCalib, type TypeDraft } from './draft';
+import { skeletonKey, type DetailDraft, type StageId, type StageState } from './detailDraft';
 import { rearMirrorsFront } from './planes';
 
 /** Doors closer than this (m) count as mirror twins. */
@@ -132,7 +133,21 @@ export function draftFromType(
     base: structuredClone(type),
     touched: { outline: false, nose: false, planes: [] },
     guidesEdited: false,
+    ...(type.detail ? { detail: detailFromType(type) } : {}),
   };
+}
+
+/** An opened type's detail: every stage it carries counts as frozen, with no curves. */
+function detailFromType(type: VehicleType): DetailDraft {
+  const stages: DetailDraft['stages'] = {};
+  const frozen = (f: NonNullable<StageState['frozen']>): StageState => ({ status: 'frozen', needsCheck: false, curves: {}, params: {}, frozen: f });
+  if (type.detail!.silhouette) stages.silhouette = frozen({ silhouette: structuredClone(type.detail!.silhouette) });
+  for (const p of type.detail!.parts) {
+    const id: StageId = p.kind;
+    const parts = stages[id]?.frozen?.parts ?? [];
+    stages[id] = frozen({ parts: [...parts, structuredClone(p)] });
+  }
+  return { photos: [], stages, skeletonKey: skeletonKey(type) };
 }
 
 /**
