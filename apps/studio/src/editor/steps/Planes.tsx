@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { endFrame, type EndGroup, type FrontCalib, type Px, type Rect, type TypeDraft } from '@vs/type-editor-core';
-import { checkFrontCalib, endRotatedToRaw, type RectKey, type SignKey } from '../editorState';
+import { checkFrontCalib, drawDefault, endRotatedToRaw, type RectKey, type SignKey } from '../editorState';
 import { ImageCanvas, moveRectCorner, type Guide } from '../ImageCanvas';
 import { useStoredImage } from '../images';
 import { sideReferenceGuides } from './Side';
@@ -38,11 +38,23 @@ function baseSign(d: TypeDraft, side: 'front' | 'rear' | 'L' | 'R') {
 
 export function PlanesStep({ draft, dispatch, derived, goto }: StepProps) {
   const rs = draft.rearSameAsFront;
-  const [viewSel, setView] = useState<View>('front');
+  const [viewSel, setViewSel] = useState<View>('front');
   const view: View = viewSel === 'rear' && rs ? 'front' : viewSel;
-  const [groupSel, setGroup] = useState<string>('headlight');
+  const [groupSel, setGroupSel] = useState<string>('headlight');
   const group = view === 'side' ? 'sideSign' : groupSel === 'sideSign' ? 'headlight' : groupSel;
   const key = keyOf(view, group);
+  // A drag draws a rectangle only while this is on: by default only when the group has nothing yet
+  // (no rectangle, no plane in the opened type); otherwise a drag pans. Reset on every switch.
+  const [drawing, setDrawing] = useState(() => drawDefault(draft, key));
+  const setView = (v: View) => {
+    setViewSel(v);
+    const vv: View = v === 'rear' && rs ? 'front' : v;
+    setDrawing(drawDefault(draft, keyOf(vv, vv === 'side' ? 'sideSign' : group === 'sideSign' ? 'headlight' : group)));
+  };
+  const setGroup = (g: string) => {
+    setGroupSel(g);
+    setDrawing(drawDefault(draft, keyOf(view, g)));
+  };
   const imageView = view;
   const { img, error: imgError } = useStoredImage(draft.images[imageView]);
   const calib = view === 'side' ? draft.sideCalib : view === 'front' ? draft.frontCalib : draft.rearCalib;
@@ -78,7 +90,9 @@ export function PlanesStep({ draft, dispatch, derived, goto }: StepProps) {
   };
 
   const onDraw = (r: Rect) => {
-    if (calib && !placingRear) dispatch({ type: 'setRect', key, rect: r });
+    if (!calib || placingRear || !drawing) return;
+    dispatch({ type: 'setRect', key, rect: r });
+    setDrawing(false);
   };
 
   const onMove = (id: string, p: Px, vertex?: number) => {
@@ -143,7 +157,9 @@ export function PlanesStep({ draft, dispatch, derived, goto }: StepProps) {
       ? `Click the ${CLICKS[rearClicks.length]} (${rearClicks.length + 1}/4)`
       : !calib
         ? `Calibrate the ${view} image first.`
-        : `Drag a rectangle around the ${LABEL[view][group].toLowerCase()}${MIRRORED.has(group) ? ' (one side; it is mirrored)' : ''}. Drag a corner to adjust. Shift+drag pans, wheel zooms.`;
+        : drawing
+          ? `Drag a rectangle around the ${LABEL[view][group].toLowerCase()}${MIRRORED.has(group) ? ' (one side; it is mirrored)' : ''}. Shift+drag pans, wheel zooms.`
+          : `Drag a corner to adjust. Turn on "Draw rectangle" to draw a new one. Drag pans, wheel zooms.`;
 
   const views: View[] = rs ? ['front', 'side'] : ['front', 'rear', 'side'];
   const groups = view === 'side' ? ['sideSign'] : GROUPS;
@@ -195,7 +211,18 @@ export function PlanesStep({ draft, dispatch, derived, goto }: StepProps) {
                 ))}
               </div>
               <div className="seg" style={{ marginTop: 6 }}>
-                <button className="off" disabled={!current} onClick={() => dispatch({ type: 'setRect', key, rect: undefined })}>Remove rectangle</button>
+                <button className={drawing ? '' : 'off'} disabled={!calib} data-testid="draw-rect" onClick={() => setDrawing((x) => !x)}>
+                  {drawing ? 'Drawing rectangle: on' : 'Draw rectangle'}
+                </button>
+                <button
+                  className="off"
+                  disabled={!current && !(draft.base && draft.touched.planes.includes(key))}
+                  data-testid="remove-rect"
+                  title={draft.base ? 'Back to the opened type' : undefined}
+                  onClick={() => dispatch({ type: 'setRect', key, rect: undefined })}
+                >
+                  {draft.base ? 'Revert to the opened type' : 'Remove rectangle'}
+                </button>
               </div>
             </div>
           )}
@@ -226,7 +253,7 @@ export function PlanesStep({ draft, dispatch, derived, goto }: StepProps) {
         key={view}
         image={img}
         guides={guides}
-        mode={placingRear ? 'place' : calib ? 'draw' : 'pan'}
+        mode={placingRear ? 'place' : calib && drawing ? 'draw' : 'pan'}
         onPlace={onPlace}
         onDraw={onDraw}
         onMove={onMove}

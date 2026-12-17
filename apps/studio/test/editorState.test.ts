@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { presets } from '@vs/vehicle-type';
 import { deriveLayout, draftFromType, draftToType, endFrame, newDraft, rearGuidesFromType, sideFrame, type FrontCalib, type SideCalib, type TypeDraft } from '@vs/type-editor-core';
-import { checkFrontCalib, checkSideCalib, editorReducer, endRotatedToRaw, needsRecalibChoice, sideRotatedToRaw } from '../src/editor/editorState';
+import { checkFrontCalib, checkSideCalib, drawDefault, editorReducer, endRotatedToRaw, needsRecalibChoice, sideRotatedToRaw } from '../src/editor/editorState';
 
 const SIDE: SideCalib = { front: [52, 966], rear: [2530, 966], rail: [[400, 966], [2100, 966]] };
 const SIDE_TILTED: SideCalib = { front: [52, 940], rear: [2530, 1030], rail: [[400, 966], [2100, 1028]] };
@@ -321,5 +321,43 @@ describe('editorReducer: way-B recalibration', () => {
     expect(needsRecalibChoice(d0)).toBe(false);
     expect(needsRecalibChoice(editorReducer(d0, { type: 'addBogie', u: 500 }))).toBe(true);
     expect(needsRecalibChoice(editorReducer(newDraft('t', 'T'), { type: 'addBogie', u: 500 }))).toBe(false);
+  });
+});
+
+describe('editorReducer: planes on a way-B draft', () => {
+  const FRONT_C = { left: [958, 1197], right: [1762, 1197], rail: [[958, 1514], [1762, 1514]] } as FrontCalib;
+  const gvb = presets.find((p) => p.id === 'gvb-15g')!;
+
+  it('removing a rectangle on a base draft reverts the group to the base (untouched, re-placed)', () => {
+    const d0 = draftFromType(gvb, SIDE, FRONT_C, {});
+    const placed = d0.front.headlight;
+    const d1 = editorReducer(d0, { type: 'setRect', key: 'headlight', rect: [[1, 1], [50, 50]] });
+    expect(d1.touched.planes).toEqual(['headlight']);
+    const d2 = editorReducer(d1, { type: 'setRect', key: 'headlight', rect: undefined });
+    expect(d2.touched.planes).toEqual([]);
+    expect(d2.front.headlight).toEqual(placed);
+    expect(draftToType(d2).type).toEqual(gvb);
+    const s = editorReducer(editorReducer(d0, { type: 'setRect', key: 'sideSign', rect: [[1, 1], [50, 50]] }), { type: 'setRect', key: 'sideSign', rect: undefined });
+    expect(s.touched.planes).toEqual([]);
+    expect(s.side.sideSign).toEqual(d0.side.sideSign);
+  });
+
+  it('without a base, removing a rectangle deletes it and keeps the group touched', () => {
+    const d = editorReducer(editorReducer(newDraft('t', 'T'), { type: 'setRect', key: 'headlight', rect: [[1, 1], [50, 50]] }), { type: 'setRect', key: 'headlight', rect: undefined });
+    expect(d.front.headlight).toBeUndefined();
+    expect(d.touched.planes).toEqual(['headlight']);
+  });
+
+  it('drawDefault: off when the group has a rectangle or a base plane, on otherwise', () => {
+    const d0 = draftFromType(gvb, SIDE, FRONT_C, {});
+    expect(drawDefault(d0, 'headlight')).toBe(false);
+    // Rear groups have base planes (no rear image yet, so no rectangles).
+    expect(drawDefault(d0, 'rear:headlight')).toBe(false);
+    const n = newDraft('t', 'T');
+    expect(drawDefault(n, 'headlight')).toBe(true);
+    expect(drawDefault(editorReducer(n, { type: 'setRect', key: 'headlight', rect: [[1, 1], [50, 50]] }), 'headlight')).toBe(false);
+    const noFleet = structuredClone(gvb);
+    for (const s of noFleet.sections) s.fleetNumbers = [];
+    expect(drawDefault(draftFromType(noFleet, SIDE, FRONT_C, {}), 'fleet')).toBe(true);
   });
 });

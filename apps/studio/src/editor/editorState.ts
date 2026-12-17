@@ -12,6 +12,9 @@ import {
   SIDE_SIGN_SIZE,
   draftFromType,
   endFrame,
+  fleetGroup,
+  lightGroup,
+  signGroup,
   rearGuidesFromType,
   sideFrame,
   type EndGroup,
@@ -173,6 +176,7 @@ function reduce(d: TypeDraft, a: EditorAction): TypeDraft {
       return { ...d, side: withOpt(d.side, key, a.points), touched: { ...d.touched, nose: true } };
     }
     case 'setRect': {
+      if (!a.rect && d.base) return revertRect(d, a.key);
       const touched = touchPlane(d.touched, a.key);
       if (a.key === 'sideSign') {
         const sign = a.rect && { cols: SIDE_SIGN_SIZE.cols, rows: SIDE_SIGN_SIZE.rows, ...d.side.sideSign, rect: a.rect };
@@ -219,6 +223,43 @@ function placeRearFromBase(d: TypeDraft): TypeDraft {
   let rear: EndGuides = { ...d.rear };
   for (const g of END_GROUPS) if (!d.touched.planes.includes(`rear:${g}`)) rear = withOpt(rear, g, placed[g] as never);
   return { ...d, rear };
+}
+
+/**
+ * Way B: "remove" a rectangle = back to the opened type. The group is no longer touched (so the
+ * base planes pass through) and its rectangle is placed from the base again where the image is
+ * calibrated.
+ */
+function revertRect(d: TypeDraft, key: RectKey): TypeDraft {
+  const touched = { ...d.touched, planes: d.touched.planes.filter((k) => k !== key) };
+  const fresh = d.sideCalib && d.frontCalib ? draftFromType(d.base!, d.sideCalib, d.frontCalib, d.images, d.side.shownSide, d.rearCalib) : undefined;
+  if (key === 'sideSign') return { ...d, side: withOpt(d.side, 'sideSign', fresh?.side.sideSign), touched };
+  if (key.startsWith('rear:')) {
+    const g = key.slice(5) as EndGroup;
+    const placed = d.rearCalib ? rearGuidesFromType(d.base!, d.rearCalib)[g] : undefined;
+    return { ...d, rear: withOpt(d.rear, g, placed as never), touched };
+  }
+  const g = key as EndGroup;
+  return { ...d, front: withOpt(d.front, g, fresh?.front[g] as never), touched };
+}
+
+/** Does the draft's base type have planes in this rectangle's group? */
+function hasBasePlane(d: TypeDraft, key: RectKey): boolean {
+  const rs = d.rearSameAsFront;
+  return !!d.base?.sections.some(
+    (s) => s.lights.some((l) => lightGroup(l, rs) === key) || s.signs.some((g) => signGroup(g, rs) === key) || s.fleetNumbers.some((p) => fleetGroup(p, rs) === key),
+  );
+}
+
+/**
+ * Planes: should "Draw rectangle" start on for this group? Only when there is nothing yet (no
+ * rectangle, no base plane); otherwise a plain drag pans, so it cannot replace the group by accident.
+ */
+export function drawDefault(d: TypeDraft, key: RectKey): boolean {
+  const end = key === 'sideSign' ? undefined : key.startsWith('rear:') ? d.rear : d.front;
+  const g = key.startsWith('rear:') ? key.slice(5) : key;
+  const rect = key === 'sideSign' ? d.side.sideSign : end?.[g as EndGroup];
+  return !rect && !hasBasePlane(d, key);
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLICK_SLOP, gestureMove, gestureUp, startGesture } from '../src/editor/gesture';
+import { CLICK_SLOP, MIN_RECT_SCREEN_PX, gestureMove, gestureUp, rectBigEnough, startGesture } from '../src/editor/gesture';
 
 describe('pointer gesture: a click places, a drag moves', () => {
   it('a click on a guide (jitter within the slop) places and never moves the guide', () => {
@@ -50,5 +50,15 @@ describe('pointer gesture: draw mode (rectangles)', () => {
     expect(gestureUp(startGesture([10, 10], false, true), 'draw', true)).toBe('none');
     const r = gestureMove(startGesture([10, 10], false, true), [40, 30]);
     expect(gestureUp(r.g, 'draw', false)).toBe('none');
+  });
+});
+
+describe('rectBigEnough (draw mode)', () => {
+  it('drops rubber bands under 8 screen px on either side', () => {
+    expect(MIN_RECT_SCREEN_PX).toBe(8);
+    expect(rectBigEnough([0, 0], [8, 8])).toBe(true);
+    expect(rectBigEnough([10, 10], [2, 30])).toBe(true);
+    expect(rectBigEnough([0, 0], [7.9, 40])).toBe(false);
+    expect(rectBigEnough([0, 0], [40, 5])).toBe(false);
   });
 });

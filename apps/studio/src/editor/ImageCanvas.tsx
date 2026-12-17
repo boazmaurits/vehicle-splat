@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { Px, Rect } from '@vs/type-editor-core';
-import { gestureMove, gestureUp, startGesture, type CanvasMode, type Gesture } from './gesture';
+import { gestureMove, gestureUp, rectBigEnough, startGesture, type CanvasMode, type Gesture } from './gesture';
 
 /**
  * A guide drawn over the image. All points are raw natural image pixels; vertical and horizontal
@@ -55,8 +55,6 @@ export interface ImageCanvasProps {
 /** Hit tolerance in screen px. */
 export const HIT_PX = 8;
 const COLORS: Record<Guide['kind'], string> = { point: '#ffd54a', vline: '#4fc3f7', hline: '#81c784', polyline: '#ff8a65', rect: '#ce93d8', segments: '#00e5ff' };
-/** Rubber-band rectangles smaller than this (natural px, either side) are dropped. */
-const MIN_RECT_PX = 2;
 
 interface View { scale: number; ox: number; oy: number }
 type Hit = { id: string; vertex?: number; dist: number; prio: number };
@@ -280,9 +278,9 @@ export function ImageCanvas({ image, guides, mode, onPlace, onDraw, onMove, hint
       const r = gestureUp(p.g, props.current.mode, !!props.current.image);
       if (r === 'place') props.current.onPlace?.(toNat(local(e)));
       else if (r === 'draw') {
-        const end = toNat(local(e));
+        const endS = local(e);
         const start = b?.[0] ?? toNat(p.g.start);
-        if (Math.abs(end[0] - start[0]) >= MIN_RECT_PX && Math.abs(end[1] - start[1]) >= MIN_RECT_PX) props.current.onDraw?.([start, end]);
+        if (rectBigEnough(toScreen(start), endS)) props.current.onDraw?.([start, toNat(endS)]);
       }
       if (b) draw();
     };

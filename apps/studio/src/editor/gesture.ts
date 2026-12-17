@@ -26,3 +26,10 @@ export function gestureUp(g: Gesture, mode: CanvasMode, canPlace: boolean): 'pla
   if (!g.moved) return mode === 'place' ? 'place' : 'none';
   return g.draw && !g.hit ? 'draw' : 'none';
 }
+
+/** Rubber-band rectangles smaller than this (screen px, either side) are dropped as accidental. */
+export const MIN_RECT_SCREEN_PX = 8;
+
+/** Is a drawn rectangle (two corners, screen px) big enough to keep? */
+export const rectBigEnough = (a: Px, b: Px): boolean =>
+  Math.abs(b[0] - a[0]) >= MIN_RECT_SCREEN_PX && Math.abs(b[1] - a[1]) >= MIN_RECT_SCREEN_PX;
