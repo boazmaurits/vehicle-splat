@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { gvb15g, type Vec2, type Vec3, type VehicleType } from '@vs/vehicle-type';
+import { gvb15g, sectionOffsets, type Vec2, type Vec3, type VehicleType } from '@vs/vehicle-type';
 import { buildRig } from '@vs/rig-builder';
 import { solvePoint, skeletonPoints, CENTRE_PLANE, PHOTO_WEIGHT, type Observation } from '../src/trace';
 import type { ImageCamera } from '../src/camera';
@@ -101,6 +101,7 @@ describe('solvePoint', () => {
   });
 });
 
+const INSET = 0.001;
 describe('skeletonPoints', () => {
   const sil = {
     start: 2.2,
@@ -112,42 +113,84 @@ describe('skeletonPoints', () => {
   };
   const withSil: VehicleType = { ...gvb15g, detail: { silhouette: { front: sil }, parts: [] } as VehicleType['detail'] };
 
+  const rig = buildRig(gvb15g);
+  rig.updateMatrixWorld(true);
+  const probes = (prefix: string, only?: string) => {
+    const out: THREE.Mesh[] = [];
+    rig.traverse((o) => {
+      if (!(o as THREE.Mesh).isMesh || !(only ? o.name === only : o.name.startsWith(prefix))) return;
+      const m = o as THREE.Mesh;
+      const q = new THREE.Mesh(m.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+      q.matrixWorld.copy(m.matrixWorld);
+      q.matrixAutoUpdate = false;
+      out.push(q);
+    });
+    return out;
+  };
+  /** Distance from 0.5 m outside the side wall, looking in along z, to the first hit; undefined on a miss. */
+  const sideHit = (p: Vec3, meshes: THREE.Mesh[]) => {
+    const s = p[2] >= 0 ? 1 : -1;
+    const hit = new THREE.Raycaster(new THREE.Vector3(p[0], p[1], p[2] + s * 0.5), new THREE.Vector3(0, 0, -s)).intersectObjects(meshes, false)[0];
+    return hit && Math.abs(hit.distance - 0.5);
+  };
+
   it('skeleton points sit on the type', () => {
     const pts = skeletonPoints(gvb15g, false);
     expect(new Set(pts.map((p) => p.id)).size).toBe(pts.length);
     expect(pts.some((p) => p.id.startsWith('nose-'))).toBe(false);
     const doorPts = pts.filter((p) => p.id.startsWith('door-'));
-    const doorCount = gvb15g.sections.reduce((s, x) => s + x.doors.length, 0);
-    expect(doorPts.length).toBe(4 * doorCount);
-    const hw = (y: number) => {
-      const cs = gvb15g.crossSection;
-      let best = 0;
-      for (let k = 1; k < cs.length; k++) {
-        const [z0, y0] = cs[k - 1], [z1, y1] = cs[k];
-        if (y < Math.min(y0, y1) - 1e-12 || y > Math.max(y0, y1) + 1e-12) continue;
-        best = Math.max(best, y1 === y0 ? Math.max(z0, z1) : z0 + ((z1 - z0) * (y - y0)) / (y1 - y0));
+    expect(doorPts.length).toBe(4 * gvb15g.sections.reduce((n, x) => n + x.doors.length, 0));
+    gvb15g.sections.forEach((sec, i) => sec.doors.forEach((d) => {
+      const mine = doorPts.filter((q) => q.id.startsWith(`door-${d.id}-`));
+      expect(mine.length).toBe(4);
+      const shells = probes('', `shell_${i}`);
+      for (const q of mine) {
+        expect(Math.sign(q.p[2])).toBe(d.side === 'R' ? 1 : -1);
+        // 1 mm (the lower wall slopes, so 5 mm would move z by 2 mm): outside the aperture (away from the door centre in x and y) is shell.
+        const cx = sectionOffsets(gvb15g)[i] + d.x;
+        const cy = gvb15g.specs.floorHeight + d.height / 2;
+        const out: Vec3 = [q.p[0] + Math.sign(q.p[0] - cx) * INSET, q.p[1] + Math.sign(q.p[1] - cy) * INSET, q.p[2]];
+        const err = sideHit(out, shells);
+        expect(err, q.id).toBeDefined();
+        expect(err!, q.id).toBeLessThan(1e-3);
       }
-      return best;
-    };
-    for (const p of doorPts) expect(Math.abs(Math.abs(p.p[2]) - hw(p.p[1]))).toBeLessThan(1e-3);
-    // door sides: each door's points are on its own side
-    for (const s of gvb15g.sections) for (const d of s.doors) {
-      for (const p of doorPts.filter((q) => q.id.startsWith(`door-${d.id}-`))) expect(Math.sign(p.p[2])).toBe(d.side === 'R' ? 1 : -1);
+    }));
+  });
+
+  it('roof-edge points sit on the shell, at the ends facing a bellows', () => {
+    const pts = skeletonPoints(gvb15g, false).filter((p) => p.id.startsWith('roof-edge-'));
+    expect(pts.length).toBe(4 * (gvb15g.sections.length - 1));
+    const offs = sectionOffsets(gvb15g);
+    gvb15g.sections.forEach((sec, i) => {
+      const mine = pts.filter((q) => q.id.startsWith(`roof-edge-${i}-`));
+      expect(mine.length).toBe(i === 0 || i === gvb15g.sections.length - 1 ? 2 : 4);
+      for (const q of mine) {
+        const front = q.id.includes('-front-');
+        expect(q.p[0]).toBeCloseTo(offs[i] + (front ? 1 : -1) * sec.length / 2, 9);
+        const inset: Vec3 = [q.p[0] + (front ? -0.005 : 0.005), q.p[1], q.p[2]];
+        const err = sideHit(inset, probes('', `shell_${i}`));
+        expect(err, q.id).toBeDefined();
+        expect(err!, q.id).toBeLessThan(1e-3);
+      }
+    });
+  });
+
+  it('bellows points sit on the bellows; rail points are on the rail', () => {
+    const pts = skeletonPoints(gvb15g, false);
+    const bel = pts.filter((p) => p.id.startsWith('bellows-'));
+    expect(bel.length).toBe(4 * (gvb15g.sections.length - 1));
+    for (const q of bel) {
+      const j = Number(q.id.split('-')[1]);
+      const err = sideHit(q.p, probes('', `bellows_${j}`));
+      expect(err, q.id).toBeDefined();
+      expect(err!, q.id).toBeLessThan(1e-3);
     }
-    // the shell: roof-edge points sit on it (raycast from outside, distance < 1 mm)
-    const rig = buildRig(gvb15g);
-    rig.updateMatrixWorld(true);
-    const meshes: THREE.Object3D[] = [];
-    rig.traverse((o) => { if (o.name.startsWith('shell_')) meshes.push(o); });
-    const probe = (o: THREE.Object3D) => { const m = o as THREE.Mesh; const q = new THREE.Mesh(m.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); q.matrixWorld.copy(m.matrixWorld); q.matrixAutoUpdate = false; return q; };
-    const shells = meshes.map(probe);
-    for (const p of pts.filter((q) => q.id.startsWith('roof-edge-'))) {
-      const s = Math.sign(p.p[2]);
-      const ray = new THREE.Raycaster(new THREE.Vector3(p.p[0], p.p[1], p.p[2] + s * 0.5), new THREE.Vector3(0, 0, -s));
-      const hit = ray.intersectObjects(shells, false)[0];
-      expect(hit, p.id).toBeDefined();
-      expect(Math.abs(hit.distance - 0.5), p.id).toBeLessThan(1e-3);
-    }
+    const rails = pts.filter((p) => p.id.startsWith('bogie-'));
+    const offs = sectionOffsets(gvb15g);
+    const want: Vec3[] = [];
+    gvb15g.sections.forEach((sec, i) => sec.runningGear.forEach((g) => want.push([offs[i] + g.x, 0, 0.7175], [offs[i] + g.x, 0, -0.7175])));
+    expect(rails.length).toBe(want.length);
+    for (const w of want) expect(rails.some((r) => dist(r.p, w) < 1e-9)).toBe(true);
   });
 
   it('nose corners only with a frozen silhouette', () => {
@@ -157,7 +200,7 @@ describe('skeletonPoints', () => {
     expect(nose.map((p) => p.id).sort()).toEqual(['nose-front-bottom-L', 'nose-front-bottom-R', 'nose-rear-bottom-L', 'nose-rear-bottom-R']);
     const fr = nose.find((p) => p.id === 'nose-front-bottom-R')!;
     expect(fr.p[0]).toBeCloseTo(15, 9);
-    expect(fr.p[1]).toBeCloseTo(0.25, 9);
+    expect(fr.p[1]).toBeCloseTo(0.3, 9); // the ring's bottom is sideBottom(0), not the outline's 0.25
     expect(fr.p[2]).toBeCloseTo(0.72, 9); // the flat bottom's outer end: 0.9 * 0.8
     const ids = skeletonPoints(withSil, true).map((p) => p.id);
     expect(new Set(ids).size).toBe(ids.length);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { arcParams, halfWidthAt, silhouetteRingAt } from '@vs/rig-builder';
 import { sectionOffsets, type Vec2, type Vec3, type VehicleType } from '@vs/vehicle-type';
 import type { ImageCamera } from './camera';
 import type { Px } from './draft';
@@ -153,19 +154,6 @@ export interface SkeletonPoint { id: string; label: string; p: Vec3 }
 
 const RAIL_HALF_GAUGE = 0.7175;
 
-/** Largest z of the right-half outline at height y (largest over the segments spanning y). */
-function halfWidthAt(outline: Vec2[], y: number): number {
-  let best = -Infinity;
-  for (let k = 1; k < outline.length; k++) {
-    const [z0, y0] = outline[k - 1];
-    const [z1, y1] = outline[k];
-    if (y < Math.min(y0, y1) - 1e-12 || y > Math.max(y0, y1) + 1e-12) continue;
-    const z = y1 === y0 ? Math.max(z0, z1) : z0 + ((z1 - z0) * (y - y0)) / (y1 - y0);
-    if (z > best) best = z;
-  }
-  return Number.isFinite(best) ? best : Math.max(...outline.map((p) => p[0]));
-}
-
 /** The side wall's top and bottom: the first and last outline vertices at the greatest half-width. */
 function wallEdges(outline: Vec2[]): { top: Vec2; bottom: Vec2 } {
   const zMax = Math.max(...outline.map((p) => p[0]));
@@ -188,14 +176,21 @@ export function skeletonPoints(type: VehicleType, silhouetteFrozen: boolean): Sk
     for (const d of section.doors) {
       const side = d.side;
       for (const [vert, y] of [['bottom', floorHeight], ['top', floorHeight + d.height]] as const) {
-        const z = (side === 'R' ? 1 : -1) * halfWidthAt(cs, y);
+        const z = (side === 'R' ? 1 : -1) * (halfWidthAt(cs, y) ?? Math.max(...cs.map((q) => q[0])));
         for (const [horiz, x] of [['front', cx + d.x + d.width / 2], ['rear', cx + d.x - d.width / 2]] as const) {
           out.push({ id: `door-${d.id}-${vert}-${horiz}`, label: `Door ${d.id}, ${vert} ${horiz} corner`, p: [x, y, z] });
         }
       }
     }
-    for (const [s, z] of both(edges.top[0])) {
-      out.push({ id: `roof-edge-${i}-${s}`, label: `Section ${i + 1}, roof edge ${s}`, p: [cx, edges.top[1], z] });
+    // The ends that face a bellows: the one place a roof-edge point can be located along x in a photo.
+    const n = type.sections.length;
+    const ends: ['front' | 'rear', number][] = [];
+    if (i > 0) ends.push(['front', cx + section.length / 2]);
+    if (i < n - 1) ends.push(['rear', cx - section.length / 2]);
+    for (const [end, x] of ends) {
+      for (const [s, z] of both(edges.top[0])) {
+        out.push({ id: `roof-edge-${i}-${end}-${s}`, label: `Section ${i + 1}, ${end} roof edge ${s}`, p: [x, edges.top[1], z] });
+      }
     }
     section.runningGear.forEach((g, k) => {
       for (const [s, z] of both(RAIL_HALF_GAUGE)) {
@@ -225,8 +220,10 @@ export function skeletonPoints(type: VehicleType, silhouetteFrozen: boolean): Sk
       { end: 'rear', sil: sil.rear ?? sil.front, x: -type.specs.length / 2 },
     ] as const;
     for (const e of ends) {
-      let low = e.sil.endOutline[0];
-      for (const q of e.sil.endOutline) if (q[1] < low[1] - 1e-12 || (Math.abs(q[1] - low[1]) <= 1e-12 && q[0] > low[0])) low = q;
+      // The built ring at d = 0 (y and z are remapped by sideBottom/sideTop and plan), sampled at the end outline's vertices.
+      const ring = silhouetteRingAt(type.crossSection, e.sil, 0, arcParams(e.sil.endOutline));
+      let low = ring[0];
+      for (const q of ring) if (q[1] < low[1] - 1e-12 || (Math.abs(q[1] - low[1]) <= 1e-12 && q[0] > low[0])) low = q;
       for (const [s, z] of both(low[0])) {
         out.push({ id: `nose-${e.end}-bottom-${s}`, label: `${e.end === 'front' ? 'Front' : 'Rear'} bottom corner ${s}`, p: [e.x, low[1], z] });
       }
