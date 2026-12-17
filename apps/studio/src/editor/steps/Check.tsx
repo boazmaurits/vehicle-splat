@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
+import type { TypeDraft } from '@vs/type-editor-core';
 import { exportDraftFile, saveType, typeFileBlob } from '../../storage';
 import { ImageCanvas, type Guide } from '../ImageCanvas';
 import { useStoredImage } from '../images';
 import { useOverlayGuide, useRigEdges } from '../Overlay';
 import { issueRows, saveGate } from '../checkModel';
+import type { Derived } from '../useDraft';
 import { StepLayout, type StepProps } from './shared';
 
 function download(blob: Blob, name: string) {
@@ -31,8 +33,6 @@ function OverlayView({ title, image, guide, missing }: { title: string; image: H
 
 export function CheckStep({ draft, derived, goto }: StepProps) {
   const [opacity, setOpacity] = useState(0.8);
-  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
   const side = useStoredImage(draft.images.side);
   const front = useStoredImage(draft.images.front);
   const showRear = !draft.rearSameAsFront && !!draft.images.rear;
@@ -42,20 +42,6 @@ export function CheckStep({ draft, derived, goto }: StepProps) {
   const frontGuide = useOverlayGuide(edges, draft, 'front', opacity);
   const rearGuide = useOverlayGuide(showRear ? edges : undefined, draft, 'rear', opacity);
   const groups = issueRows(derived.warnings);
-  const gate = saveGate(derived, busy);
-  const t = derived.type;
-
-  const run = async (f: () => Promise<string>) => {
-    setBusy(true);
-    setStatus(null);
-    try {
-      setStatus({ ok: true, text: await f() });
-    } catch (e) {
-      setStatus({ ok: false, text: errText(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <StepLayout
@@ -84,43 +70,7 @@ export function CheckStep({ draft, derived, goto }: StepProps) {
               </div>
             ))}
           </div>
-          <div className="ed-field ed-save">
-            <button
-              disabled={!gate.enabled}
-              data-testid="download-type"
-              title={gate.reason}
-              onClick={() => run(async () => {
-                download(typeFileBlob(t!), `${draft.id}.vehicle-type.json`);
-                return `Downloaded ${draft.id}.vehicle-type.json.`;
-              })}
-            >
-              Download type
-            </button>
-            <button
-              disabled={!gate.enabled}
-              title={gate.reason}
-              data-testid="save-browser"
-              onClick={() => run(async () => {
-                await saveType(t!);
-                return `Saved "${t!.name}" to this browser. It is in the Preview mode's vehicle picker.`;
-              })}
-            >
-              Save to browser
-            </button>
-            <button
-              className="off"
-              disabled={busy}
-              data-testid="export-draft"
-              onClick={() => run(async () => {
-                download(await exportDraftFile(draft), `${draft.id}.draft.json`);
-                return `Exported ${draft.id}.draft.json (with its images) for editing later.`;
-              })}
-            >
-              Export draft
-            </button>
-          </div>
-          {status && <div className={status.ok ? 'ed-ok' : 'ed-error'} data-testid="save-status">{status.text}</div>}
-          <p className="ed-note">To make it a permanent preset, hand the downloaded type JSON to Claude.</p>
+          <SaveControls draft={draft} derived={derived} />
         </>
       }
     >
@@ -128,5 +78,67 @@ export function CheckStep({ draft, derived, goto }: StepProps) {
       <OverlayView title="Front image" image={front.img} guide={frontGuide} missing={!draft.images.front ? 'no image' : !draft.frontCalib ? 'not calibrated' : undefined} />
       {showRear && <OverlayView title="Rear image" image={rear.img} guide={rearGuide} missing={!draft.rearCalib ? 'not calibrated' : undefined} />}
     </StepLayout>
+  );
+}
+
+/** Download type, Save to browser and Export draft, for the derived type of a draft (Type editor Check and Detail shape). */
+export function SaveControls({ draft, derived }: { draft: TypeDraft; derived: Derived }) {
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const gate = saveGate(derived, busy);
+  const t = derived.type;
+
+  const run = async (f: () => Promise<string>) => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      setStatus({ ok: true, text: await f() });
+    } catch (e) {
+      setStatus({ ok: false, text: errText(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="ed-field ed-save">
+        <button
+          disabled={!gate.enabled}
+          data-testid="download-type"
+          title={gate.reason}
+          onClick={() => run(async () => {
+            download(typeFileBlob(t!), `${draft.id}.vehicle-type.json`);
+            return `Downloaded ${draft.id}.vehicle-type.json.`;
+          })}
+        >
+          Download type
+        </button>
+        <button
+          disabled={!gate.enabled}
+          title={gate.reason}
+          data-testid="save-browser"
+          onClick={() => run(async () => {
+            await saveType(t!);
+            return `Saved "${t!.name}" to this browser. It is in the Preview mode's vehicle picker.`;
+          })}
+        >
+          Save to browser
+        </button>
+        <button
+          className="off"
+          disabled={busy}
+          data-testid="export-draft"
+          onClick={() => run(async () => {
+            download(await exportDraftFile(draft), `${draft.id}.draft.json`);
+            return `Exported ${draft.id}.draft.json (with its images) for editing later.`;
+          })}
+        >
+          Export draft
+        </button>
+      </div>
+      {status && <div className={status.ok ? 'ed-ok' : 'ed-error'} data-testid="save-status">{status.text}</div>}
+      <p className="ed-note">To make it a permanent preset, hand the downloaded type JSON to Claude.</p>
+    </>
   );
 }

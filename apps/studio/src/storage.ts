@@ -122,14 +122,19 @@ function fromDataUrl(url: string): ImageRecord {
   return { type: m[1], bytes: u8.buffer };
 }
 
+/** Every stored image a draft refers to: the plan 2 images and the detail photos, each once. */
+function draftImageKeys(d: TypeDraft): string[] {
+  const refs = [...Object.values(d.images), ...(Array.isArray(d.detail?.photos) ? d.detail.photos.map((p) => p?.image) : [])];
+  return [...new Set(refs.map((r) => r?.key).filter((k): k is string => typeof k === 'string'))];
+}
+
 export async function exportDraftFile(d: TypeDraft): Promise<Blob> {
   const images: Record<string, string> = {};
   const missing: string[] = [];
-  for (const ref of Object.values(d.images)) {
-    if (!ref || ref.key in images || missing.includes(ref.key)) continue;
-    const rec = await get<ImageRecord>('images', ref.key);
-    if (rec) images[ref.key] = toDataUrl(rec);
-    else missing.push(ref.key);
+  for (const key of draftImageKeys(d)) {
+    const rec = await get<ImageRecord>('images', key);
+    if (rec) images[key] = toDataUrl(rec);
+    else missing.push(key);
   }
   if (missing.length) throw new Error(`Cannot export draft: missing stored images: ${missing.join(', ')}`);
   return new Blob([JSON.stringify({ format: DRAFT_FORMAT, version: 1, draft: d, images })], { type: 'application/json' });
@@ -152,7 +157,7 @@ export async function importDraftFile(f: Blob): Promise<TypeDraft> {
   if (typeof files !== 'object') throw new Error('Invalid draft file: images must be an object');
   // Decode everything before touching the database.
   const decoded = Object.entries(files).map(([key, url]) => [key, fromDataUrl(url)] as const);
-  const refKeys = [...new Set(Object.values(draft.images).map((r) => r?.key).filter((k): k is string => typeof k === 'string'))];
+  const refKeys = draftImageKeys(draft);
 
   const tx = (await openDb()).transaction('images', 'readwrite');
   const store = tx.objectStore('images');

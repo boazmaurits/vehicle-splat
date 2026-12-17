@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { VehicleType } from '@vs/vehicle-type';
 import {
-  detailReducer, newDetailDraft, skeletonKey, stageEditable,
+  detailReducer, newDetailDraft, skeletonKey, stageEditable, STAGE_TEMPLATE, STAGE_TEMPLATES, templateFor,
   type DetailAction, type DetailDraft, type StageId, type TracedCurve,
 } from '../src/index';
 
@@ -127,5 +127,15 @@ describe('detail draft', () => {
     ];
     for (const a of actions) detailReducer(d, a);
     expect(d).toEqual(before);
+  });
+});
+
+describe('stage templates', () => {
+  it('templateFor returns the tram template, the existing STAGE_TEMPLATE order', () => {
+    expect(STAGE_TEMPLATES.tram).toBe(STAGE_TEMPLATE);
+    expect(templateFor(type)).toEqual([
+      'silhouette', 'bumper', 'frontPanel', 'headlamps', 'windscreen', 'corners',
+      'sidePanels', 'doors', 'roof', 'rear', 'interior',
+    ]);
   });
 });

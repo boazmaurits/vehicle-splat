@@ -100,3 +100,11 @@ html, body, #root { margin: 0; height: 100%; background: #14161a; font-family: s
 .ed-check-view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; border-bottom: 1px solid #262a32; }
 .ed-check-title { position: absolute; left: 10px; bottom: 8px; z-index: 1; background: rgba(16,18,22,0.85); color: #c5cbd5; padding: 3px 8px; border-radius: 4px; font-size: 12px; pointer-events: none; }
 .editor button.link.issue { color: #ffb74d; font-size: 12px; margin: 0; text-align: left; line-height: 1.45; }
+
+/* ---- Detail shape ---- */
+.ed-list li.active > span:first-child button.link { color: #ffd54a; }
+.ed-list button.link { margin: 0; text-align: left; }
+.ed-badge { font-size: 11px; padding: 1px 6px; border-radius: 3px; background: #262a32; color: #c5cbd5; white-space: nowrap; }
+.ed-badge.ok { color: #81c784; }
+.ed-badge.warn { color: #ffb74d; }
+.ed-file[aria-disabled=true] { opacity: 0.5; cursor: default; }

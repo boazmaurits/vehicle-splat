@@ -9,6 +9,15 @@ export const STAGE_TEMPLATE = [
 export type StageId = (typeof STAGE_TEMPLATE)[number];
 export const ENABLED_STAGES: StageId[] = ['silhouette', 'bumper', 'frontPanel'];
 
+/** Kinds of vehicle with their own stage template; buses, metros and ferries come later. */
+export type VehicleKind = 'tram';
+export const STAGE_TEMPLATES: Record<VehicleKind, readonly StageId[]> = { tram: STAGE_TEMPLATE };
+
+/** The stage template of a type. Every type is a tram until the type carries a kind. */
+export function templateFor(_type: VehicleType): readonly StageId[] {
+  return STAGE_TEMPLATES.tram;
+}
+
 export interface DetailPhoto {
   image: ImageRef;
   source: 'real' | 'gemini';
