@@ -53,7 +53,9 @@ export const STAGE_CURVES: Record<SolvedStage, StageCurveDef[]> = {
   ],
   frontPanel: [
     { id: 'curve', label: 'Panel edge or fold, bottom to top', constraint: { kind: 'surface' }, required: true, repeat: true },
-    { id: 'hood', label: 'Hood profile', constraint: CENTRE_PLANE, required: false },
+    // optional, both or neither: the hood is a sweep of its profile along its plan path
+    { id: 'hoodProfile', label: 'Hood cross profile', constraint: CENTRE_PLANE, required: false, closed: true },
+    { id: 'hoodPath', label: 'Hood plan path at height hoodY', constraint: PLANE_Y, required: false },
   ],
 };
 
@@ -88,12 +90,14 @@ export function constraintFor(id: string, params: StageState['params'], type: Ve
   const plane = (normal: Vec3, offset: number | undefined): Constraint | undefined =>
     offset === undefined ? undefined : { kind: 'plane', normal, offset };
   switch (name) {
-    case 'sideTop': case 'sideBottom': case 'profile': case 'hood':
+    case 'sideTop': case 'sideBottom': case 'profile': case 'hoodProfile':
       return CENTRE_PLANE;
     case 'plan':
       return plane([0, 1, 0], num(params[`${prefix}planY_${key}`]));
     case 'path':
       return plane([0, 1, 0], num(params.pathY));
+    case 'hoodPath':
+      return plane([0, 1, 0], num(params.hoodY));
     case 'endOutline':
       return plane([1, 0, 0], endX(type, end));
     case 'section': {
@@ -229,10 +233,10 @@ function distinctCount(pts: readonly (readonly number[])[], closed = false): num
  * Validate a solved stage value as derive would attach it: `type.detail` from this value and the last frozen value of
  * every other stage (R11). Each issue becomes an error, so a value that would not validate is never `ok`.
  */
-function checkCandidate(ctx: Ctx, d: TypeDraft, stage: SolvedStage, value: { silhouette?: DetailSilhouette; part?: DetailPartDef }, what: string) {
+function checkCandidate(ctx: Ctx, d: TypeDraft, stage: SolvedStage, value: { silhouette?: DetailSilhouette; parts?: DetailPartDef[] }, what: string) {
   const others = Object.entries(d.detail?.stages ?? {}).filter(([id]) => id !== stage).map(([, st]) => st?.frozen);
   const silhouette = value.silhouette ?? others.find((f) => f?.silhouette)?.silhouette;
-  const parts = [...others.flatMap((f) => f?.parts ?? []), ...(value.part ? [value.part] : [])];
+  const parts = [...others.flatMap((f) => f?.parts ?? []), ...(value.parts ?? [])];
   const r = validateType({ ...ctx.type, detail: { ...(silhouette ? { silhouette } : {}), parts } });
   if (!r.ok) for (const i of r.issues) ctx.errors.push(`The solved ${what} does not validate: ${i.path}: ${i.message}.`);
 }
@@ -370,6 +374,54 @@ function circumradius(a: Vec2, b: Vec2, c: Vec2): number {
   return area2 > 1e-12 ? (ab * bc * ca) / (2 * area2) : Infinity;
 }
 
+/**
+ * A sweep part from a closed centre-plane profile and a plan path, both in the stage's curves. The path runs from z = 0
+ * outward in trace order (reversed only when traced strictly inward, so a path that runs back along the side keeps its
+ * order). `snap` replaces a path point's d (the bumper); the profile is then shifted so its most forward point sits on
+ * the path's first point, as the sweep builds it. Undefined, with errors in ctx, when it cannot be built.
+ */
+function solveSweep(
+  ctx: Ctx,
+  ids: { profile: string; path: string },
+  snap?: (dd: number, z: number, k: number, yFront: number) => number,
+): { profile: { pts: Vec2[]; sharp: number[] }; path: Vec2[] } | undefined {
+  const st = ctx.stage;
+  const xEnd = endX(ctx.type, 'front');
+  const prof = solveParamCurve(ctx, ids.profile);
+  const rawPath = solveParamCurve(ctx, ids.path).map(({ p }): Vec2 => [xEnd - p[0], Math.abs(p[2])]);
+  if (ctx.errors.length) return undefined;
+
+  // profile in (d, y); sharp indices follow the points that resolved
+  let pts = inBox(ctx, ids.profile, 'front', ['d', 'y'], prof.map(({ p }): Vec2 => [xEnd - p[0], p[1]]));
+  const sharp = st.curves[ids.profile].sharp.map((k) => prof.findIndex((q) => q.k === k)).filter((j) => j >= 0);
+  const nProf = distinctCount(pts, true);
+  if (nProf < 3) ctx.errors.push(`Curve '${ids.profile}' needs at least 3 distinct resolved points (has ${nProf}).`);
+  if (rawPath.every((p, k) => k === 0 || p[1] < rawPath[k - 1][1])) rawPath.reverse();
+  const nPath = distinctCount(rawPath);
+  if (nPath < 2) ctx.errors.push(`Curve '${ids.path}' needs at least 2 distinct resolved points (has ${nPath}).`);
+  if (ctx.errors.length) return undefined;
+  const z0 = rawPath[0];
+  rawPath[0] = [z0[0], 0];
+  pinned(ctx, `The first point of '${ids.path}'`, z0, rawPath[0], 'to the centre plane');
+
+  let minK = 0;
+  pts.forEach((p, k) => (p[0] < pts[minK][0] ? (minK = k) : 0));
+  const yFront = pts[minK][1];
+  const path = inBox(ctx, ids.path, 'front', ['d', 'z'], snap ? rawPath.map(([dd, z], k): Vec2 => [snap(dd, z, k, yFront), z]) : rawPath);
+  const shift = path[0][0] - pts[minK][0];
+  pts = inBox(ctx, ids.profile, 'front', ['d', 'y'], pts.map(([dd, y]): Vec2 => [dd + shift, y]));
+
+  // A profile deeper than the path's tightest bend folds the swept surface over itself.
+  const depth = Math.max(...pts.map((p) => p[0])) - pts[minK][0];
+  const full: Vec2[] = [...path.slice(1).reverse().map(([dd, z]): Vec2 => [dd, -z]), ...path];
+  let minR = Infinity;
+  for (let k = 1; k + 1 < full.length; k++) minR = Math.min(minR, circumradius(full[k - 1], full[k], full[k + 1]));
+  if (depth > minR) {
+    ctx.warnings.push(`'${ids.path}' bends tighter (radius ${cm(minR)}) than '${ids.profile}' is deep (${cm(depth)}); the part may fold over itself there.`);
+  }
+  return ctx.errors.length ? undefined : { profile: { pts, sharp }, path };
+}
+
 export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPartDef> {
   const pc = partContext(d, type, 'bumper');
   if ('errors' in pc) return { ok: false, errors: pc.errors };
@@ -378,64 +430,24 @@ export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPa
   for (const id of ['profile', 'path']) if (!present(st, id)) ctx.errors.push(`Trace the curve '${id}'.`);
   if (ctx.errors.length) return { ok: false, errors: ctx.errors };
 
-  const xEnd = endX(type, 'front');
-  const prof = solveParamCurve(ctx, 'profile');
-  const rawPath = solveParamCurve(ctx, 'path').map(({ p }): Vec2 => [xEnd - p[0], Math.abs(p[2])]);
-  if (ctx.errors.length) return { ok: false, errors: ctx.errors };
-
-  // profile in (d, y); sharp indices follow the points that resolved
-  let pts = inBox(ctx, 'profile', 'front', ['d', 'y'], prof.map(({ p }): Vec2 => [xEnd - p[0], p[1]]));
-  const sharp = st.curves.profile.sharp.map((k) => prof.findIndex((q) => q.k === k)).filter((j) => j >= 0);
-  const nProf = distinctCount(pts, true);
-  if (nProf < 3) ctx.errors.push(`Curve 'profile' needs at least 3 distinct resolved points (has ${nProf}).`);
-
-  // path from z = 0 outward, in trace order: reversed only when it was traced strictly inward (z falling all the way),
-  // so a path that runs back along the side at constant z keeps its order
-  if (rawPath.every((p, k) => k === 0 || p[1] < rawPath[k - 1][1])) rawPath.reverse();
-  const nPath = distinctCount(rawPath);
-  if (nPath < 2) ctx.errors.push(`Curve 'path' needs at least 2 distinct resolved points (has ${nPath}).`);
-  if (ctx.errors.length) return { ok: false, errors: ctx.errors };
-  const z0 = rawPath[0];
-  rawPath[0] = [z0[0], 0];
-  pinned(ctx, "The first point of 'path'", z0, rawPath[0], 'to the centre plane');
-
   // Snap: the profile's most forward point rides on the envelope at its own height.
-  let minK = 0;
-  pts.forEach((p, k) => (p[0] < pts[minK][0] ? (minK = k) : 0));
-  const yFront = pts[minK][1];
-  const snapped = rawPath.map(([dd, z], k): Vec2 => {
+  const sweep = solveSweep(ctx, { profile: 'profile', path: 'path' }, (dd, z, k, yFront) => {
     const e = envelopeD(shell, type, yFront, z);
-    if (e === undefined) {
-      ctx.errors.push(`Path point ${k} (z = ${z.toFixed(3)} m) misses the frozen silhouette at the bumper's height (y = ${yFront.toFixed(3)} m), so it cannot be snapped; trace the path inside the silhouette.`);
-      return [dd, z];
-    }
-    return [e, z];
+    if (e !== undefined) return e;
+    ctx.errors.push(`Path point ${k} (z = ${z.toFixed(3)} m) misses the frozen silhouette at the bumper's height (y = ${yFront.toFixed(3)} m), so it cannot be snapped; trace the path inside the silhouette.`);
+    return dd;
   });
-  const path = inBox(ctx, 'path', 'front', ['d', 'z'], snapped);
-  const shift = path[0][0] - pts[minK][0];
-  pts = inBox(ctx, 'profile', 'front', ['d', 'y'], pts.map(([dd, y]): Vec2 => [dd + shift, y]));
-
-  // A profile deeper than the path's tightest bend folds the swept surface over itself.
-  const depth = Math.max(...pts.map((p) => p[0])) - pts[minK][0];
-  const full: Vec2[] = [...path.slice(1).reverse().map(([dd, z]): Vec2 => [dd, -z]), ...path];
-  let minR = Infinity;
-  for (let k = 1; k + 1 < full.length; k++) minR = Math.min(minR, circumradius(full[k - 1], full[k], full[k + 1]));
-  if (depth > minR) {
-    ctx.warnings.push(`The path bends tighter (radius ${cm(minR)}) than the profile is deep (${cm(depth)}); the bumper may fold over itself there.`);
-  }
-
-  const value: SweepPartDef = { id: 'bumper', kind: 'bumper', end: 'front', rearCopy: rearCopy(st), profile: { pts, sharp }, path };
-  if (!ctx.errors.length) checkCandidate(ctx, d, 'bumper', { part: value }, 'bumper');
+  if (!sweep) return { ok: false, errors: ctx.errors };
+  const value: SweepPartDef = { id: 'bumper', kind: 'bumper', end: 'front', rearCopy: rearCopy(st), ...sweep };
+  checkCandidate(ctx, d, 'bumper', { parts: [value] }, 'bumper');
   if (ctx.errors.length) return { ok: false, errors: ctx.errors };
-  return {
-    ok: true,
-    value,
-    unresolved: ctx.unresolved,
-    warnings: ctx.warnings,
-  };
+  return { ok: true, value, unresolved: ctx.unresolved, warnings: ctx.warnings };
 }
 
-export function solveFrontPanel(d: TypeDraft, type: VehicleType): StageSolve<PatchPartDef> {
+/** The front panel and, when its curves are traced, the hood (a sweep over the panel, not snapped: it overhangs). */
+export interface FrontPanelParts { panel: PatchPartDef; hood?: SweepPartDef }
+
+export function solveFrontPanel(d: TypeDraft, type: VehicleType): StageSolve<FrontPanelParts> {
   const pc = partContext(d, type, 'frontPanel');
   if ('errors' in pc) return { ok: false, errors: pc.errors };
   const { ctx, shell } = pc;
@@ -446,7 +458,8 @@ export function solveFrontPanel(d: TypeDraft, type: VehicleType): StageSolve<Pat
     const want = Array.from({ length: MIN_PANEL_CURVES }, (_, k) => `'curve@${k}'`).join(', ');
     return { ok: false, errors: [`Trace at least ${MIN_PANEL_CURVES} panel curves (${want}); ${keys.length} traced.`] };
   }
-  if (present(st, 'hood')) ctx.warnings.push("The hood curve is not built yet; it is ignored.");
+  const hasHood = [present(st, 'hoodProfile'), present(st, 'hoodPath')];
+  if (hasHood[0] !== hasHood[1]) return { ok: false, errors: ["Trace both hood curves ('hoodProfile' and 'hoodPath') or neither."] };
 
   const xEnd = endX(type, 'front');
   const curves = keys.map((k) => {
@@ -464,8 +477,15 @@ export function solveFrontPanel(d: TypeDraft, type: VehicleType): StageSolve<Pat
   });
   if (ctx.errors.length) return { ok: false, errors: ctx.errors };
   const thickness = num(st.params.thickness) ?? PANEL_THICKNESS;
-  const value: PatchPartDef = { id: 'frontPanel', kind: 'frontPanel', end: 'front', rearCopy: rearCopy(st), curves, thickness };
-  checkCandidate(ctx, d, 'frontPanel', { part: value }, 'front panel');
+  const panel: PatchPartDef = { id: 'frontPanel', kind: 'frontPanel', end: 'front', rearCopy: rearCopy(st), curves, thickness };
+  let hood: SweepPartDef | undefined;
+  if (hasHood[0]) {
+    const sweep = solveSweep(ctx, { profile: 'hoodProfile', path: 'hoodPath' });
+    if (!sweep) return { ok: false, errors: ctx.errors };
+    hood = { id: 'hood', kind: 'hood', end: 'front', rearCopy: rearCopy(st), ...sweep };
+  }
+  const value: FrontPanelParts = hood ? { panel, hood } : { panel };
+  checkCandidate(ctx, d, 'frontPanel', { parts: hood ? [panel, hood] : [panel] }, 'front panel');
   if (ctx.errors.length) return { ok: false, errors: ctx.errors };
   return {
     ok: true,

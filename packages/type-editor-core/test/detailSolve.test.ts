@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { silhouetteRingAt } from '@vs/rig-builder';
+import { buildRig, silhouetteRingAt } from '@vs/rig-builder';
 import { gvb15g, validateType, type DetailSilhouette, type Vec2, type Vec3, type VehicleDetail, type VehicleType } from '@vs/vehicle-type';
 import { draftToType } from '../src/derive';
 import { detailReducer, newDetailDraft, skeletonKey, type StageId, type StageState } from '../src/detailDraft';
@@ -7,7 +7,7 @@ import { photoCameras, solveBumper, solveFrontPanel, solveSilhouette } from '../
 import { newDraft, type FrontCalib, type SideCalib, type TypeDraft } from '../src/draft';
 import { draftFromType } from '../src/inverse';
 import {
-  CAMS, FOLD, PATH_Y, TRUTH, TRUTH_BUMPER, TRUTH_PANEL, TRUTH_SIL, clicksFor, photos, rayD, shellOf, type Clicks,
+  CAMS, FOLD, PATH_Y, TRUTH, TRUTH_BUMPER, TRUTH_HOOD, TRUTH_PANEL, TRUTH_SIL, clicksFor, photos, rayD, shellOf, type Clicks,
 } from './fixtures/synthetic-front';
 
 const withDetail = (detail: VehicleDetail): VehicleType => ({ ...structuredClone(gvb15g), detail: structuredClone(detail) });
@@ -115,7 +115,7 @@ describe('stage solvers on a synthetic 15G front', () => {
     const r = solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage(clicksFor('frontPanel')) }), gvb15g);
     if (!r.ok) throw new Error(r.errors.join('; '));
     expect(r.unresolved).toEqual([]);
-    const p = r.value;
+    const p = r.value.panel;
     expect(p).toMatchObject({ id: 'frontPanel', kind: 'frontPanel', end: 'front', rearCopy: true, thickness: 0.004 });
     expect(p.curves.map((c) => c.sharp)).toEqual([false, true, false]); // the crease at the fold is kept
     p.curves.forEach((c, k) => {
@@ -126,6 +126,24 @@ describe('stage solvers on a synthetic 15G front', () => {
     // the fold, triangulated from two photos, also lies on the envelope
     for (const q of p.curves[FOLD].pts) expect(distToPolyline(q, TRUTH_PANEL.curves[FOLD].pts)).toBeLessThan(0.002);
     expect(validateType(withDetail({ silhouette: { front: TRUTH_SIL }, parts: [p] })).ok).toBe(true);
+  });
+
+  it('hood from synthetic clicks matches truth, not snapped (R13)', () => {
+    const r = solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage(clicksFor('frontPanel')) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    const h = r.value.hood!;
+    expect(h).toMatchObject({ id: 'hood', kind: 'hood', end: 'front', rearCopy: true, profile: { sharp: TRUTH_HOOD.profile.sharp } });
+    expect(h.profile.pts.length).toBe(TRUTH_HOOD.profile.pts.length);
+    h.profile.pts.forEach((q, k) => expect(Math.hypot(q[0] - TRUTH_HOOD.profile.pts[k][0], q[1] - TRUTH_HOOD.profile.pts[k][1])).toBeLessThan(0.002));
+    expect(h.path.length).toBe(TRUTH_HOOD.path.length);
+    h.path.forEach((q, k) => expect(Math.hypot(q[0] - TRUTH_HOOD.path[k][0], q[1] - TRUTH_HOOD.path[k][1])).toBeLessThan(0.002));
+    // both hood curves or neither
+    const f = clicksFor('frontPanel');
+    const r2 = solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage({ curves: f.curves.filter((c) => c.id !== 'hoodPath'), params: f.params }) }), gvb15g);
+    expect(r2.ok).toBe(false);
+    if (!r2.ok) expect(r2.errors.some((e) => e.includes('hoodPath'))).toBe(true);
+    const r3 = solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage({ curves: f.curves.filter((c) => !c.id.startsWith('hood')), params: f.params }) }), gvb15g);
+    expect(r3.ok && r3.value.hood).toBe(undefined);
   });
 
   it('missing required curves block solving', () => {
@@ -156,8 +174,8 @@ describe('stage solvers on a synthetic 15G front', () => {
     const r = solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage(f) }), gvb15g);
     if (!r.ok) throw new Error(r.errors.join('; '));
     expect(r.unresolved).toEqual([`curve@${FOLD}#3`]);
-    expect(r.value.curves[FOLD].pts.length).toBe(fold.points.length - 1);
-    expect(r.value.curves[FOLD].pts.flat().every(Number.isFinite)).toBe(true);
+    expect(r.value.panel.curves[FOLD].pts.length).toBe(fold.points.length - 1);
+    expect(r.value.panel.curves[FOLD].pts.flat().every(Number.isFinite)).toBe(true);
   });
 
   it('observations on an uncalibrated photo are skipped', () => {
@@ -314,9 +332,9 @@ describe('solvers refuse output that would not validate or build', () => {
     fold.points[2] = { obs: (['front', 'q34'] as const).map((k) => ({ photo: CAMS[k].image.key, px: CAMS[k].project([15 - 0.3, 3.65, 0.1]) })) };
     const r = solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage(f) }), gvb15g);
     if (!r.ok) throw new Error(r.errors.join('; '));
-    expect(r.value.curves[FOLD].pts[2][1]).toBe(3.6);
+    expect(r.value.panel.curves[FOLD].pts[2][1]).toBe(3.6);
     expect(r.warnings.some((w) => w.includes(`Point 2 of 'curve@${FOLD}'`))).toBe(true);
-    expect(validateType(withDetail({ silhouette: { front: TRUTH_SIL }, parts: [r.value] })).ok).toBe(true);
+    expect(validateType(withDetail({ silhouette: { front: TRUTH_SIL }, parts: [r.value.panel] })).ok).toBe(true);
   });
 
   it('validates against the other stages\' frozen values (R11)', () => {
@@ -347,12 +365,16 @@ describe('end to end', () => {
     trace('frontPanel', clicksFor('frontPanel'));
     const panel = solveFrontPanel(d, draftToType(d).type);
     if (!panel.ok) throw new Error(panel.errors.join('; '));
-    d.detail = detailReducer(d.detail!, { type: 'freeze', stage: 'frontPanel', frozen: { parts: [panel.value] } });
+    d.detail = detailReducer(d.detail!, { type: 'freeze', stage: 'frontPanel', frozen: { parts: [panel.value.panel, panel.value.hood!] } });
 
     const r = draftToType(d);
     expect(r.ok).toBe(true);
     expect(r.warnings.filter((w) => w.code === 'validation' || w.code === 'rig' || w.code.startsWith('detail-'))).toEqual([]);
-    expect(r.type.detail).toEqual({ silhouette: sil.value, parts: [bumper.value, panel.value] });
+    expect(r.type.detail).toEqual({ silhouette: sil.value, parts: [bumper.value, panel.value.panel, panel.value.hood] });
+    // the hood is built as its own part, mirrored to the rear
+    const root = buildRig(r.type);
+    expect(root.getObjectByName('body_0')!.getObjectByName('part_hood')).toBeDefined();
+    expect(root.getObjectByName('body_4')!.getObjectByName('part_hood_rear')).toBeDefined();
   });
 });
 

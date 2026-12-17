@@ -101,7 +101,18 @@ export const TRUTH_PANEL: PatchPartDef = {
   thickness: 0.004,
 };
 
-export const TRUTH: VehicleDetail = { silhouette: { front: TRUTH_SIL }, parts: [TRUTH_BUMPER, TRUTH_PANEL] };
+/** The hood: a sweep overhanging the windscreen, its front line at y = HOOD_Y (not on the envelope). */
+export const HOOD_Y = 3.0;
+export const TRUTH_HOOD: SweepPartDef = {
+  id: 'hood',
+  kind: 'hood',
+  end: 'front',
+  rearCopy: true,
+  profile: { pts: [[0.05, HOOD_Y], [0.1, 3.06], [0.35, 3.06], [0.35, 2.98], [0.12, 2.96]], sharp: [2, 3] },
+  path: zs(0.8, 0.1).map((z): Vec2 => [0.05 + 0.3 * (z / 0.8) ** 2, z]),
+};
+
+export const TRUTH: VehicleDetail = { silhouette: { front: TRUTH_SIL }, parts: [TRUTH_BUMPER, TRUTH_PANEL, TRUTH_HOOD] };
 
 /** End-local (d, y, z) -> vehicle frame (the rear extreme is at −XF for the 15G). */
 const veh = ([d, y, z]: Vec3, end: 'front' | 'rear' = 'front'): Vec3 => [end === 'front' ? XF - d : -XF + d, y, z];
@@ -172,10 +183,16 @@ export function clicksFor(stage: 'silhouette' | 'bumper' | 'frontPanel', end: 'f
     };
   }
   params[`sharp_${FOLD}`] = true;
+  params.hoodY = HOOD_Y;
+  const hood = TRUTH_HOOD.profile;
   return {
     params,
-    curves: TRUTH_PANEL.curves.map((cv, k) =>
-      // the fold is traced in two photos and triangulated; the edges are traced on the frozen surface
-      traced(`curve@${k}`, k === FOLD ? { kind: 'free' } : { kind: 'surface' }, cv.pts, ['front', 'q34'])),
+    curves: [
+      ...TRUTH_PANEL.curves.map((cv, k) =>
+        // the fold is traced in two photos and triangulated; the edges are traced on the frozen surface
+        traced(`curve@${k}`, k === FOLD ? { kind: 'free' } : { kind: 'surface' }, cv.pts, ['front', 'q34'])),
+      traced('hoodProfile', c('hoodProfile'), hood.pts.map(([d, y]): Vec3 => [d, y, 0]), ['side', 'q34'], { sharp: hood.sharp, closed: true }),
+      traced('hoodPath', c('hoodPath'), TRUTH_HOOD.path.map(([d, z]): Vec3 => [d, HOOD_Y, z]), ['front', 'q34']),
+    ],
   };
 }

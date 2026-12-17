@@ -143,7 +143,7 @@ function detailFromType(type: VehicleType): DetailDraft {
   const frozen = (f: NonNullable<StageState['frozen']>): StageState => ({ status: 'frozen', needsCheck: false, curves: {}, params: {}, frozen: f });
   if (type.detail!.silhouette) stages.silhouette = frozen({ silhouette: structuredClone(type.detail!.silhouette) });
   for (const p of type.detail!.parts) {
-    const id: StageId = p.kind;
+    const id: StageId = p.kind === 'bumper' ? 'bumper' : 'frontPanel'; // the hood is traced with the front panel
     const parts = stages[id]?.frozen?.parts ?? [];
     stages[id] = frozen({ parts: [...parts, structuredClone(p)] });
   }

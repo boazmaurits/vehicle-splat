@@ -20,7 +20,7 @@ const partMaterial = () => new THREE.MeshStandardMaterial({ color: 0x9a9a9a, rou
 
 /** End-local geometry of a part: x = d, y = y, z = z. */
 function partGeometry(p: DetailPartDef): THREE.BufferGeometry {
-  return p.kind === 'bumper' ? sweepGeometry(p.profile, p.path) : patchGeometry(p.curves, p.thickness);
+  return p.kind === 'frontPanel' ? patchGeometry(p.curves, p.thickness) : sweepGeometry(p.profile, p.path);
 }
 
 /**

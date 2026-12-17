@@ -37,7 +37,8 @@ export interface DetailSilhouette {
 }
 export interface SweepPartDef {
   id: string;
-  kind: 'bumper';
+  /** a bumper snaps to the silhouette at freeze; a hood overhangs it */
+  kind: 'bumper' | 'hood';
   end: 'front' | 'rear';
   rearCopy: boolean;
   /** closed (d, y) shape in the centre plane, sharp = vertex indices */
@@ -71,7 +72,7 @@ const EndSilhouetteS = z.object({
 });
 const SweepPartS = z.object({
   id: IdS,
-  kind: z.literal('bumper'),
+  kind: z.enum(['bumper', 'hood']),
   end: EndS,
   rearCopy: z.boolean(),
   profile: z.object({ pts: z.array(Vec2S).min(3), sharp: z.array(z.number().int().nonnegative()) }),

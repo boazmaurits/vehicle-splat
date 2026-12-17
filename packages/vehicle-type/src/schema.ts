@@ -241,7 +241,7 @@ function checkDetail(t: VehicleType, issue: IssueFn): void {
     if (partIds.has(p.id)) issue([...base, 'id'], `duplicate part id '${p.id}'`);
     partIds.add(p.id);
     const endLen = t.sections[p.end === 'front' ? 0 : last].length;
-    if (p.kind === 'bumper') {
+    if (p.kind !== 'frontPanel') {
       p.profile.pts.forEach(([d, y], m) => checkPoint([...base, 'profile', 'pts', m], endLen, d, y, undefined));
       p.profile.sharp.forEach((v, m) => {
         if (v >= p.profile.pts.length) issue([...base, 'profile', 'sharp', m], `sharp index ${v} is outside the profile`);

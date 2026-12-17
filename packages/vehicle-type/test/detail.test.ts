@@ -48,6 +48,12 @@ describe('detail', () => {
     expect(issues(withDetail({ parts: [bumper('b', width / 2 + 0.0009)] }))).toEqual([]);
   });
 
+  it('accepts a hood sweep and checks its bounds like a bumper', () => {
+    const hood = (z: number): VehicleDetail['parts'][number] => ({ ...(bumper('hood', z) as object), kind: 'hood' } as VehicleDetail['parts'][number]);
+    expect(issues(withDetail({ parts: [hood(1.0)] }))).toEqual([]);
+    expect(issues(withDetail({ parts: [hood(width / 2 + 0.002)] })).some((x) => x.message.includes('exceeds specs.width'))).toBe(true);
+  });
+
   it('rejects duplicate part ids and bad ids', () => {
     const i = issues(withDetail({ parts: [bumper('a'), bumper('a'), bumper('b b')] }));
     expect(i.some((x) => x.message.includes('duplicate part id'))).toBe(true);
