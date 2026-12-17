@@ -11,3 +11,4 @@ export * from './overlay';
 export * from './issues';
 export * from './camera';
 export * from './trace';
+export * from './detailDraft';
