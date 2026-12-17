@@ -434,6 +434,37 @@ describe('detail derive', () => {
     expect(checks.map((w) => w.message).join(' ')).toMatch(/bumper.*frontPanel/);
   });
 
+  it('opening a type seeds the stage params, so re-solving keeps its settings (R14)', () => {
+    const t = withDetail({
+      silhouette: { front: TRUTH_SIL, rear: TRUTH_SIL },
+      parts: [{ ...TRUTH_BUMPER, rearCopy: false }, { ...TRUTH_PANEL, rearCopy: false, thickness: 0.006 }],
+    });
+    let d = draftFromType(t, SIDE, FRONT, IMAGES);
+    expect(d.detail!.stages.silhouette!.params).toMatchObject({ rearSameAsFront: false, start: 2.2, planY_0: 1.0, planY_1: 2.6, sectionD_0: 0.8, 'rear:start': 2.2 });
+    expect(d.detail!.stages.bumper!.params).toEqual({ rearSameAsFront: false, pathY: PATH_Y });
+    expect(d.detail!.stages.frontPanel!.params).toMatchObject({ rearSameAsFront: false, thickness: 0.006, [`sharp_${FOLD}`]: true });
+    d = { ...d, detail: { ...d.detail!, photos: photos() } };
+    const retrace = (s: StageId, c: Clicks) => {
+      d.detail = detailReducer(d.detail!, { type: 'unfreeze', stage: s });
+      for (const curve of c.curves) d.detail = detailReducer(d.detail!, { type: 'setCurve', stage: s, curve }); // the clicks only, no params
+    };
+    retrace('silhouette', { curves: [...clicksFor('silhouette').curves, ...clicksFor('silhouette', 'rear').curves], params: {} });
+    const sil = solveSilhouette(d, draftToType(d).type);
+    if (!sil.ok) throw new Error(sil.errors.join('; '));
+    expect(sil.value.rear).toBeDefined();
+    d.detail = detailReducer(d.detail!, { type: 'freeze', stage: 'silhouette', frozen: { silhouette: sil.value } });
+    retrace('bumper', clicksFor('bumper'));
+    const b = solveBumper(d, draftToType(d).type);
+    if (!b.ok) throw new Error(b.errors.join('; '));
+    expect(b.value.rearCopy).toBe(false);
+    d.detail = detailReducer(d.detail!, { type: 'freeze', stage: 'bumper', frozen: { parts: [b.value] } });
+    retrace('frontPanel', { curves: clicksFor('frontPanel').curves.filter((c) => !c.id.startsWith('hood')), params: {} });
+    const p = solveFrontPanel(d, draftToType(d).type);
+    if (!p.ok) throw new Error(p.errors.join('; '));
+    expect(p.value.panel).toMatchObject({ rearCopy: false, thickness: 0.006 });
+    expect(p.value.panel.curves.map((c) => c.sharp)).toEqual([false, true, false]);
+  });
+
   it('a changed skeleton is reported', () => {
     const d = draftFromType(withDetail(TRUTH), SIDE, FRONT, IMAGES);
     d.detail!.skeletonKey = 'old';
