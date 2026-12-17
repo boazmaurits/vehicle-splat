@@ -57,12 +57,22 @@ describe('solvePinhole', () => {
     });
   }
 
+  const sidePlane = [15, 5, -5, -15].flatMap((x, i) => [0.3, 3.3].map((y, j) => ({ id: `s${i}${j}`, p: [x, y, 1.2] as Vec3 })));
+
   it('works with coplanar points', () => {
     const truth = POSES.threeQuarterFront();
-    const plane = [15, 5, -5, -15].flatMap((x, i) => [0.3, 3.3].map((y, j) => ({ id: `s${i}${j}`, p: [x, y, 1.2] as Vec3 })));
-    expect(plane).toHaveLength(8);
-    const res = solved(pairsFor(truth, plane));
+    expect(sidePlane).toHaveLength(8);
+    const res = solved(pairsFor(truth, sidePlane));
     expect(res.rms).toBeLessThan(0.5);
+    // Off-plane points too: the plane fixed the whole camera, not just the plane's own image.
+    expect(maxHeldOutErr(res.camera, truth, 7)).toBeLessThan(0.5);
+  });
+
+  it('refuses a coplanar target seen face-on', () => {
+    // The side plane seen square-on: f and the distance trade off, so no camera may come out.
+    const truth = POSES.nearSide();
+    expect(solvePinhole(pairsFor(truth, sidePlane), SYNTH_IMAGE)).toMatchObject({ ok: false, error: 'degenerate' });
+    expect(solvePinhole(pairsFor(truth, sidePlane, gauss(42, 1)), SYNTH_IMAGE)).toMatchObject({ ok: false, error: 'degenerate' });
   });
 
   it('refuses too few, collinear and mislabelled points', () => {
@@ -88,6 +98,21 @@ describe('solvePinhole', () => {
     expect(res.perPoint!.every((e) => Number.isFinite(e.errPx))).toBe(true);
     expect(Math.max(...res.perPoint!.map((e) => e.errPx))).toBeGreaterThan(MAX_CALIB_RMS_PX);
   });
+
+  for (const [name, pose] of Object.entries(POSES)) {
+    it(`names the one mislabelled point as suspect (${name})`, () => {
+      const truth = pose();
+      const all = pairsFor(truth);
+      const eight = all.slice(0, 8);
+      // Each of the 8 in turn gets the pixel of a location outside the set.
+      eight.forEach((pp, i) => {
+        const bad = eight.map((q) => ({ ...q }));
+        bad[i].px = all[8 + (i % 4)].px;
+        const res = solvePinhole(bad, SYNTH_IMAGE);
+        expect(res, `${pp.pointId}`).toMatchObject({ ok: false, error: 'high-error', suspect: pp.pointId });
+      });
+    });
+  }
 });
 
 const SIDE_IMG: ImageRef = { key: 's', width: 2576, height: 1449, name: 'side.png' };

@@ -20,7 +20,14 @@ export interface ImageCamera {
 export interface PointPair { pointId: string; p: Vec3; px: Px }
 export type SolveResult =
   | { ok: true; camera: ImageCamera; rms: number; perPoint: { pointId: string; errPx: number }[] }
-  | { ok: false; error: 'too-few-points' | 'degenerate' | 'high-error'; rms?: number; perPoint?: { pointId: string; errPx: number }[] };
+  | {
+      ok: false;
+      error: 'too-few-points' | 'degenerate' | 'high-error';
+      rms?: number;
+      perPoint?: { pointId: string; errPx: number }[];
+      /** high-error only: the one point whose removal brings the RMS within MAX_CALIB_RMS_PX (the best such). */
+      suspect?: string;
+    };
 
 export const MIN_CALIB_POINTS = 6;
 export const MAX_CALIB_RMS_PX = 5;
@@ -28,6 +35,14 @@ export const MAX_CALIB_RMS_PX = 5;
 /** Ortho rays start this far (m) in front of the vehicle, on the viewer's side. */
 const ORTHO_RAY_BACK = 1000;
 const MAX_LM_ITERS = 200;
+/** Plausible focal lengths, as multiples of the image's longer side. */
+const MIN_F_FACTOR = 0.2;
+const MAX_F_FACTOR = 20;
+/**
+ * Coplanar points: the smallest relative depth change across the plane (|Δdepth| / centroid depth)
+ * that still fixes f. A plane seen nearly face-on leaves f and the distance interchangeable.
+ */
+const MIN_PLANE_DEPTH_SPREAD = 0.05;
 
 type M3 = number[][];
 
@@ -261,7 +276,7 @@ function rq3(M: M3): { K: M3; R: M3 } | null {
 }
 
 /** Coplanar start: homography to the plane, decomposed Zhang-style with the known principal point. */
-function homographyStart(pairs: PointPair[], cx: number, cy: number, centroid: Vec3, axes: Vec3[], image: ImageRef): Pinhole {
+function homographyStart(pairs: PointPair[], cx: number, cy: number, centroid: Vec3, axes: Vec3[]): Pinhole | null {
   const [e1, e2] = axes;
   const e3 = cross3(e1, e2);
   const plane = pairs.map((q) => {
@@ -288,9 +303,13 @@ function homographyStart(pairs: PointPair[], cx: number, cy: number, centroid: V
     [h1[0] * h2[0] + h1[1] * h2[1], h1[2] * h2[2]],
     [h1[0] ** 2 + h1[1] ** 2 - h2[0] ** 2 - h2[1] ** 2, h1[2] ** 2 - h2[2] ** 2],
   ];
+  // H's last row is proportional to depth over the plane (origin at the centroid). Too little
+  // depth change means a face-on view, which does not fix f: refuse rather than guess.
+  const spread = Math.max(...plane.map(([a, b]) => Math.abs(h1[2] * a + h2[2] * b))) / Math.abs(h3[2]);
+  if (!(spread >= MIN_PLANE_DEPTH_SPREAD)) return null;
   const w = -(eqs[0][0] * eqs[0][1] + eqs[1][0] * eqs[1][1]) / (eqs[0][0] ** 2 + eqs[1][0] ** 2);
-  // A plane seen face-on does not fix f; fall back to a typical lens and let the refinement settle it.
-  const f = w > 0 && Number.isFinite(w) ? 1 / Math.sqrt(w) : Math.max(image.width, image.height);
+  if (!(w > 0) || !Number.isFinite(w)) return null;
+  const f = 1 / Math.sqrt(w);
   const kinv = (v: Vec3): Vec3 => [v[0] / f, v[1] / f, v[2]];
   const a1 = kinv(h1);
   const a2 = kinv(h2);
@@ -382,6 +401,18 @@ function refine(start: Pinhole, pairs: PointPair[], cx: number, cy: number): Pin
 
 /** Calibrate a pinhole camera (square pixels, principal point at the image centre) from 3D–2D pairs. */
 export function solvePinhole(pairs: PointPair[], image: ImageRef): SolveResult {
+  const res = solveOnce(pairs, image);
+  if (res.ok || res.error !== 'high-error' || pairs.length <= MIN_CALIB_POINTS) return res;
+  // Leave each point out once; a single mislabelled point is the one whose removal fits.
+  let best: { pointId: string; rms: number } | undefined;
+  pairs.forEach((q, i) => {
+    const r = solveOnce([...pairs.slice(0, i), ...pairs.slice(i + 1)], image);
+    if (r.ok && (!best || r.rms < best.rms)) best = { pointId: q.pointId, rms: r.rms };
+  });
+  return best ? { ...res, suspect: best.pointId } : res;
+}
+
+function solveOnce(pairs: PointPair[], image: ImageRef): SolveResult {
   if (pairs.length < MIN_CALIB_POINTS) return { ok: false, error: 'too-few-points' };
   const cx = image.width / 2;
   const cy = image.height / 2;
@@ -395,7 +426,7 @@ export function solvePinhole(pairs: PointPair[], image: ImageRef): SolveResult {
   const start =
     sv[0] > 0.01 * sv[2]
       ? dltStart(pairs)
-      : homographyStart(pairs, cx, cy, centroid, [vectors[2] as Vec3, vectors[1] as Vec3], image);
+      : homographyStart(pairs, cx, cy, centroid, [vectors[2] as Vec3, vectors[1] as Vec3]);
   if (!start || !(start.f > 0)) return { ok: false, error: 'degenerate' };
   const cam = refine(start, pairs, cx, cy);
   if (![cam.f, ...cam.R.flat(), ...cam.t].every(Number.isFinite) || !(cam.f > 0)) return { ok: false, error: 'degenerate' };
@@ -405,6 +436,9 @@ export function solvePinhole(pairs: PointPair[], image: ImageRef): SolveResult {
   const rms = Math.sqrt(perPoint.reduce((s, e) => s + e.errPx * e.errPx, 0) / n);
   if (!Number.isFinite(rms)) return { ok: false, error: 'degenerate' };
   if (rms > MAX_CALIB_RMS_PX) return { ok: false, error: 'high-error', rms, perPoint };
+  // A good fit with an implausible lens has slid along an f/distance ambiguity: not a usable camera.
+  const longSide = Math.max(image.width, image.height);
+  if (cam.f < MIN_F_FACTOR * longSide || cam.f > MAX_F_FACTOR * longSide) return { ok: false, error: 'degenerate' };
   return { ok: true, camera: perspCamera(cam, image), rms, perPoint };
 }
 
