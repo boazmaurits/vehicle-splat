@@ -179,15 +179,23 @@ function checkDetail(t: VehicleType, issue: IssueFn): void {
     if (!sil) continue;
     const base = ['detail', 'silhouette', end];
     const endLen = t.sections[end === 'front' ? 0 : last].length;
-    if (sil.start > endLen + 1e-9) issue([...base, 'start'], `start ${sil.start} exceeds the end section length ${endLen}`);
+    if (sil.start > endLen + DETAIL_TOL) issue([...base, 'start'], `start ${sil.start} exceeds the end section length ${endLen}`);
 
+    // side and plan curves run over the whole end region, d = 0 .. start
+    const checkExtent = (path: (string | number)[], name: string, pts: Vec2[]) => {
+      const d0 = pts[0]?.[0], d1 = pts[pts.length - 1]?.[0];
+      if (d0 !== undefined && Math.abs(d0) > DETAIL_TOL) issue(path, `${name} must start at d = 0 (starts at d=${d0})`);
+      if (d1 !== undefined && Math.abs(d1 - sil.start) > DETAIL_TOL) issue(path, `${name} must end at d = start ${sil.start} (ends at d=${d1})`);
+    };
     const lists: [string, Vec2[]][] = [['sideTop', sil.sideTop], ['sideBottom', sil.sideBottom]];
     for (const [name, pts] of lists) {
       if (!ascending(pts.map((p) => p[0]))) issue([...base, name], `${name} d values must be ascending`);
+      checkExtent([...base, name], name, pts);
       pts.forEach(([d, y], k) => checkPoint([...base, name, k], endLen, d, y, undefined));
     }
     sil.plan.forEach((pl, k) => {
       if (!ascending(pl.half.map((p) => p[0]))) issue([...base, 'plan', k], 'plan d values must be ascending');
+      checkExtent([...base, 'plan', k], 'plan half', pl.half);
       checkPoint([...base, 'plan', k, 'y'], endLen, undefined, pl.y, undefined);
       pl.half.forEach(([d, hw], m) => checkPoint([...base, 'plan', k, 'half', m], endLen, d, undefined, hw));
     });

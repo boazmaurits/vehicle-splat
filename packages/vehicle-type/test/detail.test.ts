@@ -72,4 +72,57 @@ describe('detail', () => {
     s.sideBottom = [[1, 0.6], [0.5, 0.6], [NOSE, minY]];
     expect(issues(withDetail({ silhouette: { front: s }, parts: [] })).some((x) => x.message.includes('ascending'))).toBe(true);
   });
+
+  it('rejects a sideBottom that does not meet the cross-section bottom', () => {
+    const s = silhouette();
+    s.sideBottom[1] = [NOSE, minY + 0.01];
+    const i = issues(withDetail({ silhouette: { front: s }, parts: [] }));
+    expect(i.some((x) => x.path === 'detail.silhouette.front.sideBottom' && x.message.includes('does not meet the cross-section'))).toBe(true);
+  });
+
+  it('rejects a plan half-width that does not meet the cross-section', () => {
+    const s = silhouette();
+    s.plan[0].half[1] = [NOSE, 1.19];
+    const i = issues(withDetail({ silhouette: { front: s }, parts: [] }));
+    expect(i.some((x) => x.path === 'detail.silhouette.front.plan.0' && x.message.includes('does not meet the cross-section'))).toBe(true);
+  });
+
+  it('side and plan curves must run from d = 0 to d = start', () => {
+    const late = silhouette();
+    late.sideTop[0] = [0.01, 3.0];
+    late.sideBottom[0] = [0.01, 0.6];
+    late.plan[0].half[0] = [0.01, 0.9];
+    const i = issues(withDetail({ silhouette: { front: late }, parts: [] }));
+    for (const path of ['sideTop', 'sideBottom', 'plan.0']) {
+      expect(i.some((x) => x.path === `detail.silhouette.front.${path}` && x.message.includes('must start at d = 0'))).toBe(true);
+    }
+
+    const short = silhouette();
+    short.sideTop[1] = [NOSE - 0.01, height];
+    short.sideBottom[1] = [NOSE - 0.01, minY];
+    short.plan[0].half[1] = [NOSE - 0.01, 1.2];
+    const j = issues(withDetail({ silhouette: { front: short }, parts: [] }));
+    for (const path of ['sideTop', 'sideBottom', 'plan.0']) {
+      expect(j.some((x) => x.path === `detail.silhouette.front.${path}` && x.message.includes(`must end at d = start`))).toBe(true);
+    }
+
+    const within = silhouette();
+    within.sideTop[0] = [0.0009, 3.0];
+    within.plan[0].half[1] = [NOSE - 0.0009, 1.2];
+    expect(issues(withDetail({ silhouette: { front: within }, parts: [] }))).toEqual([]);
+  });
+
+  it('start may exceed the end section length by at most DETAIL_TOL', () => {
+    const L = gvb15g.sections[0].length;
+    const fits = (start: number) => !issues(withDetail({ silhouette: { front: silhouette(start) }, parts: [] })).some((x) => x.path === 'detail.silhouette.front.start');
+    expect(fits(L + 0.0009)).toBe(true);
+    expect(fits(L + 0.002)).toBe(false);
+  });
+
+  it('door check uses the rear silhouette start on the last section', () => {
+    const last = gvb15g.sections.length - 1;
+    const i = issues(withDetail({ silhouette: { front: silhouette(), rear: silhouette(3.0) }, parts: [] }));
+    expect(i.some((x) => x.path.startsWith(`sections.${last}.doors.`) && x.message.includes('overlaps the end region'))).toBe(true);
+    expect(i.some((x) => x.path.startsWith('sections.0.doors.'))).toBe(false);
+  });
 });
