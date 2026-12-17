@@ -2,6 +2,7 @@ import type * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildRig, silhouetteRingAt } from '@vs/rig-builder';
 import { gvb15g, validateType, type DetailSilhouette, type Vec2, type Vec3, type VehicleDetail, type VehicleType } from '@vs/vehicle-type';
+import { sideFrame } from '../src/calibrate';
 import { draftToType } from '../src/derive';
 import { detailReducer, newDetailDraft, skeletonKey, type StageId, type StageState } from '../src/detailDraft';
 import { photoCameras, solveBumper, solveFrontPanel, solveSilhouette } from '../src/detailSolve';
@@ -489,6 +490,42 @@ describe('detail derive', () => {
     const d = draftFromType(withDetail(TRUTH), SIDE, FRONT, IMAGES);
     d.detail!.skeletonKey = 'old';
     expect(draftToType(d).warnings.some((w) => w.code === 'detail-skeleton-changed' && w.step === 'check')).toBe(true);
+  });
+
+  /** The draft of `t` with its roof line moved to `height` (a skeleton change in the type editor). */
+  const withRoof = (t: VehicleType, height: number) => {
+    const d = draftFromType(t, SIDE, FRONT, IMAGES);
+    d.side.roofV = sideFrame(SIDE, t.specs.length).toPx(0, height)[1];
+    return d;
+  };
+
+  it('a raised roof re-pins the frozen silhouette to the new cross-section and keeps the draft (C2)', () => {
+    const t = withDetail(TRUTH);
+    const d = withRoof(t, t.specs.height + 0.05);
+    const kept = structuredClone(d.detail);
+    const r = draftToType(d);
+    expect(r.ok).toBe(true);
+    expect(d.detail).toEqual(kept);
+    expect(r.warnings.some((w) => w.code === 'detail-skeleton-changed')).toBe(true);
+    expect(r.warnings.filter((w) => w.code === 'validation' || w.code === 'rig')).toEqual([]);
+    const front = r.type.detail!.silhouette!.front;
+    expect(front.sideTop.at(-1)![1]).toBeCloseTo(Math.max(...r.type.crossSection.map((p) => p[1])), 9);
+    // only the end values move
+    expect(front.sideTop.slice(0, -1)).toEqual(TRUTH_SIL.sideTop.slice(0, -1));
+    expect(r.type.detail!.parts).toEqual(TRUTH.parts);
+    expect(validateType(r.type).ok).toBe(true);
+  });
+
+  it('a lowered roof that the detail no longer fits leaves the detail out of the type, not the draft (C2)', () => {
+    const t = withDetail(TRUTH);
+    const d = withRoof(t, t.specs.height - 0.4);
+    const kept = structuredClone(d.detail);
+    const r = draftToType(d);
+    expect(r.ok).toBe(true);
+    expect(r.type.detail).toBeUndefined();
+    expect(d.detail).toEqual(kept);
+    expect(r.warnings.filter((w) => w.code === 'validation')).toEqual([]);
+    expect(r.warnings.some((w) => w.code === 'detail-skeleton-changed' && /left out/.test(w.message))).toBe(true);
   });
 
   it('plan 2 photos use the plan 2 calibrations', () => {

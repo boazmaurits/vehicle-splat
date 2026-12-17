@@ -285,7 +285,7 @@ export function drawDefault(d: TypeDraft, key: RectKey): boolean {
  * Way B: every layout, nose and outline guide placed from the base type for the current
  * calibrations (`draftFromType`), keeping what is not a guide: id, name, images, `touched`, the
  * touched rectangles' pixels, the rear calibration and rear choice, the shown side and the nose
- * options. The result counts as unedited again.
+ * options, and the detail shape draft. The result counts as unedited again.
  */
 export function replaceGuidesFromBase(d: TypeDraft): TypeDraft {
   const fresh = draftFromType(d.base!, d.sideCalib!, d.frontCalib!, d.images, d.side.shownSide, d.rearCalib);
@@ -309,7 +309,17 @@ export function replaceGuidesFromBase(d: TypeDraft): TypeDraft {
     rearSameAsFront: d.rearSameAsFront,
     touched: d.touched,
     guidesEdited: false,
+    ...(d.detail ? { detail: d.detail } : {}),
   };
+}
+
+/**
+ * Way B completed: every guide placed from the base type for the two calibrations, keeping the
+ * draft's id, name and detail shape work (the type editor never owns the detail draft).
+ */
+export function wayBDraft(draft: TypeDraft, side: SideCalib, front: FrontCalib): TypeDraft {
+  const d = draftFromType(draft.base!, side, front, draft.images);
+  return { ...d, id: draft.id, name: draft.name, ...(draft.detail ? { detail: draft.detail } : {}) };
 }
 
 /** Minimum distance (natural px, along the rail) between the two end or extreme clicks. */

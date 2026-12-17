@@ -1,6 +1,9 @@
-import { buildRigWithReport } from '@vs/rig-builder';
+import { buildRigWithReport, halfWidthAt } from '@vs/rig-builder';
 import {
+  DETAIL_TOL,
   validateType,
+  type DetailSilhouette,
+  type EndSilhouette,
   type DetailPartDef,
   type DoorDef,
   type LightName,
@@ -428,8 +431,23 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
   // ---- Detail: the last frozen value of every stage (in-progress curves never reach the type).
   if (d.detail) applyDetail(d.detail, type, base, warn);
 
-  // ---- Checks.
-  const v = validateType(type);
+  // ---- Checks. A detail shape that no longer fits a changed skeleton is left out of the type (the draft keeps it, and
+  // Detail shape opens its stages as "needs check"), so the skeleton change never locks the type editor.
+  let v = validateType(type);
+  let detailLeftOut = false;
+  if (!v.ok && type.detail) {
+    const { detail: _, ...without } = type;
+    const w = validateType(without);
+    if (w.ok) {
+      delete type.detail;
+      v = w;
+      detailLeftOut = true;
+      warn('detail-skeleton-changed', 'check', 'The detail shape no longer fits the skeleton (sizes, sections, doors or cross-section) and is left out of the type until its stages are checked again in Detail shape; the detail work is kept.');
+    }
+  }
+  if (d.detail && !detailLeftOut && d.detail.skeletonKey !== skeletonKey(type)) {
+    warn('detail-skeleton-changed', 'check', 'The skeleton (sizes, sections, doors or cross-section) changed since the detail shape was traced; check every detail stage.');
+  }
   let ok = v.ok;
   if (!v.ok) {
     for (const issue of v.issues) warnings.push(validationIssue(issue.path, issue.message));
@@ -483,7 +501,7 @@ function fit(cs: Vec2[], width: number, height: number): { cs: Vec2[]; rescaled:
  * Puts the frozen stages into `type.detail`: the silhouette and the parts of every stage that has a frozen value,
  * whatever its status (an unfrozen stage keeps its last frozen value). Parts keep the base's order (by id), the rest
  * follow in stage order. Without stages, `base.detail` (already on `type`) passes through. Warns about stages that
- * need a check and about a skeleton that changed since the detail was traced.
+ * need a check, and pins the silhouette's end values to the current cross-section (`repinSilhouette`).
  */
 function applyDetail(det: DetailDraft, type: VehicleType, base: VehicleType | undefined, warn: (code: Warning['code'], step: Warning['step'], message: string) => void): void {
   const stages = STAGE_TEMPLATE.flatMap((id) => {
@@ -507,7 +525,26 @@ function applyDetail(det: DetailDraft, type: VehicleType, base: VehicleType | un
       }
     }
   }
-  if (det.skeletonKey !== skeletonKey(type)) {
-    warn('detail-skeleton-changed', 'check', 'The skeleton (sizes, sections, doors or cross-section) changed since the detail shape was traced; check every detail stage.');
-  }
+  if (type.detail?.silhouette) type.detail.silhouette = repinSilhouette(type.detail.silhouette, type.crossSection);
+}
+
+/**
+ * The silhouette's values at start moved onto the current cross-section, as the solver pins them (roof and bottom of
+ * the side profile, the half-width of every plan curve at its height), where they are off by more than DETAIL_TOL. So a
+ * skeleton change keeps the frozen silhouette valid where it can; everything else is left as frozen.
+ */
+function repinSilhouette(sil: DetailSilhouette, cs: Vec2[]): DetailSilhouette {
+  const ys = cs.map((p) => p[1]);
+  const pinEnd = (pts: Vec2[], v: number | undefined): Vec2[] => {
+    const last = pts[pts.length - 1];
+    if (v === undefined || !last || Math.abs(last[1] - v) <= DETAIL_TOL) return pts;
+    return [...pts.slice(0, -1), [last[0], v]];
+  };
+  const end = (e: EndSilhouette): EndSilhouette => ({
+    ...e,
+    sideTop: pinEnd(e.sideTop, Math.max(...ys)),
+    sideBottom: pinEnd(e.sideBottom, Math.min(...ys)),
+    plan: e.plan.map((pl) => ({ ...pl, half: pinEnd(pl.half, halfWidthAt(cs, pl.y)) })),
+  });
+  return sil.rear ? { front: end(sil.front), rear: end(sil.rear) } : { front: end(sil.front) };
 }
