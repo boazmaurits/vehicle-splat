@@ -44,8 +44,8 @@ export const STAGE_CURVES: Record<SolvedStage, StageCurveDef[]> = {
     { id: 'sideTop', label: 'Side profile, top', constraint: CENTRE_PLANE, required: true },
     { id: 'sideBottom', label: 'Side profile, bottom', constraint: CENTRE_PLANE, required: true },
     { id: 'plan', label: 'Plan outline at height planY', constraint: PLANE_Y, required: true, repeat: true },
-    { id: 'endOutline', label: 'End outline', constraint: PLANE_X, required: true },
-    { id: 'section', label: 'Cross-section at depth sectionD', constraint: PLANE_X, required: false, repeat: true },
+    { id: 'endOutline', label: 'End outline (right half, bottom centre → roof centre)', constraint: PLANE_X, required: true },
+    { id: 'section', label: 'Cross-section at depth sectionD (right half, bottom centre → roof centre)', constraint: PLANE_X, required: false, repeat: true },
   ],
   bumper: [
     { id: 'profile', label: 'Bumper cross profile', constraint: CENTRE_PLANE, required: true, closed: true },
@@ -273,6 +273,25 @@ function spanCurve(ctx: Ctx, id: string, raw: Vec2[], start: number, endV: numbe
   return pts;
 }
 
+/** A point this close (m) to the centre plane is on it: its sign is not a crossing. */
+const CENTRE_TOL = 0.01;
+
+/**
+ * The half of a traced (z, y) outline that is a half outline: when the points cross the centre plane (some clearly
+ * right of it, some clearly left), the longest run with z ≥ −CENTRE_TOL is kept, with a warning; otherwise all points
+ * (a left-half tracing is mirrored by the caller). Folding a full outline with |z| would double it back on itself.
+ */
+function rightHalf(ctx: Ctx, id: string, pts: { p: Vec3; k: number }[]): { p: Vec3; k: number }[] {
+  if (!pts.some(({ p }) => p[2] > CENTRE_TOL) || !pts.some(({ p }) => p[2] < -CENTRE_TOL)) return pts;
+  let best: { p: Vec3; k: number }[] = [], run: { p: Vec3; k: number }[] = [];
+  for (const q of pts) {
+    run = q.p[2] >= -CENTRE_TOL ? [...run, q] : [];
+    if (run.length > best.length) best = run;
+  }
+  ctx.warnings.push(`'${id}' crosses the centre plane; only its right half (${best.length} of ${pts.length} points) is kept. Trace the right half only, from the bottom centre to the roof centre.`);
+  return best;
+}
+
 /** A (z, y) half outline in traced order, bottom first, both ends pinned to the centre plane. */
 function centredOutline(ctx: Ctx, id: string, raw: Vec2[]): Vec2[] {
   const pts = raw.map(([z, y]): Vec2 => [Math.abs(z), y]);
@@ -326,7 +345,7 @@ function solveEnd(ctx: Ctx, end: 'front' | 'rear'): EndSilhouette | undefined {
   }).sort((a, b) => a.y - b.y);
 
   const outline = (id: string) =>
-    centredOutline(ctx, id, inBox(ctx, id, end, ['z', 'y'], solveParamCurve(ctx, id).map(({ p }): Vec2 => [Math.abs(p[2]), p[1]])));
+    centredOutline(ctx, id, inBox(ctx, id, end, ['z', 'y'], rightHalf(ctx, id, solveParamCurve(ctx, id)).map(({ p }): Vec2 => [Math.abs(p[2]), p[1]])));
   const endOutline = outline(`${prefix}endOutline`);
   const sections = repeats(st, prefix, 'section').map((k) => {
     const id = `${prefix}section@${k}`;
@@ -354,18 +373,26 @@ export function solveSilhouette(d: TypeDraft, type: VehicleType): StageSolve<Det
 // ---------- parts ----------
 
 /** The stage, the frozen silhouette and its envelope; or the errors that block a part stage. */
-function partContext(d: TypeDraft, type: VehicleType, stage: 'bumper' | 'frontPanel'): { ctx: Ctx; shell: THREE.Mesh } | { errors: string[] } {
+function partContext(d: TypeDraft, type: VehicleType, stage: 'bumper' | 'frontPanel'): { ctx: Ctx; shell: THREE.Mesh; sil: DetailSilhouette } | { errors: string[] } {
   const sil = d.detail?.stages.silhouette?.frozen?.silhouette;
   const st = d.detail?.stages[stage];
   const errors: string[] = [];
   if (!sil) errors.push('Freeze the silhouette first: parts snap to it.');
   if (!st) errors.push(`Trace the ${stage} curves first.`);
   if (!sil || !st) return { errors };
-  return { ctx: context(d, type, st), shell: envelopeShell(type, sil) };
+  return { ctx: context(d, type, st), shell: envelopeShell(type, sil), sil };
 }
 
-/** Rear copies follow the stage param `rearSameAsFront`, default true. */
-const rearCopy = (st: StageState) => st.params.rearSameAsFront !== false;
+/**
+ * Rear copies follow the stage param `rearSameAsFront`; without it, the frozen silhouette's (a copy only when its rear
+ * mirrors the front). A copy forced onto a rear with its own silhouette is reported: it was shaped for the front.
+ */
+function rearCopy(ctx: Ctx, sil: DetailSilhouette, what: string): boolean {
+  const p = ctx.stage.params.rearSameAsFront;
+  const copy = typeof p === 'boolean' ? p : !sil.rear;
+  if (copy && sil.rear) ctx.warnings.push(`The ${what} is copied onto the rear, whose silhouette differs from the front; the copy may not fit it.`);
+  return copy;
+}
 
 /** Radius of the circle through three (d, z) points; Infinity when they are collinear. */
 function circumradius(a: Vec2, b: Vec2, c: Vec2): number {
@@ -425,7 +452,7 @@ function solveSweep(
 export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPartDef> {
   const pc = partContext(d, type, 'bumper');
   if ('errors' in pc) return { ok: false, errors: pc.errors };
-  const { ctx, shell } = pc;
+  const { ctx, shell, sil } = pc;
   const st = ctx.stage;
   for (const id of ['profile', 'path']) if (!present(st, id)) ctx.errors.push(`Trace the curve '${id}'.`);
   if (ctx.errors.length) return { ok: false, errors: ctx.errors };
@@ -438,10 +465,21 @@ export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPa
     return dd;
   });
   if (!sweep) return { ok: false, errors: ctx.errors };
-  const value: SweepPartDef = { id: 'bumper', kind: 'bumper', end: 'front', rearCopy: rearCopy(st), ...sweep };
+  const value: SweepPartDef = { id: 'bumper', kind: 'bumper', end: 'front', rearCopy: rearCopy(ctx, sil, 'bumper'), ...sweep };
   checkCandidate(ctx, d, 'bumper', { parts: [value] }, 'bumper');
   if (ctx.errors.length) return { ok: false, errors: ctx.errors };
   return { ok: true, value, unresolved: ctx.unresolved, warnings: ctx.warnings };
+}
+
+/**
+ * Panel curves bottom to top: ranked by mean solved height, then a curve with an `order_k` param takes that rank
+ * (0 = bottom); ties keep the height order.
+ */
+function byHeight<C extends { pts: Vec3[] }>(st: StageState, keys: string[], curves: C[]): C[] {
+  const meanY = (c: C) => c.pts.reduce((a, p) => a + p[1], 0) / Math.max(1, c.pts.length);
+  const ranked = curves.map((c, j) => ({ c, k: keys[j], y: meanY(c) })).sort((a, b) => a.y - b.y);
+  const rank = ranked.map((x, r) => num(st.params[`order_${x.k}`]) ?? r);
+  return ranked.map((x, r) => ({ x, r: rank[r] })).sort((a, b) => a.r - b.r || a.x.y - b.x.y).map(({ x }) => x.c);
 }
 
 /** The front panel and, when its curves are traced, the hood (a sweep over the panel, not snapped: it overhangs). */
@@ -450,10 +488,9 @@ export interface FrontPanelParts { panel: PatchPartDef; hood?: SweepPartDef }
 export function solveFrontPanel(d: TypeDraft, type: VehicleType): StageSolve<FrontPanelParts> {
   const pc = partContext(d, type, 'frontPanel');
   if ('errors' in pc) return { ok: false, errors: pc.errors };
-  const { ctx, shell } = pc;
+  const { ctx, shell, sil } = pc;
   const st = ctx.stage;
-  const order = (k: string) => num(st.params[`order_${k}`]) ?? (Number.isFinite(Number(k)) ? Number(k) : Infinity);
-  const keys = repeats(st, '', 'curve').sort((a, b) => order(a) - order(b) || (a < b ? -1 : 1));
+  const keys = repeats(st, '', 'curve');
   if (keys.length < MIN_PANEL_CURVES) {
     const want = Array.from({ length: MIN_PANEL_CURVES }, (_, k) => `'curve@${k}'`).join(', ');
     return { ok: false, errors: [`Trace at least ${MIN_PANEL_CURVES} panel curves (${want}); ${keys.length} traced.`] };
@@ -462,7 +499,7 @@ export function solveFrontPanel(d: TypeDraft, type: VehicleType): StageSolve<Fro
   if (hasHood[0] !== hasHood[1]) return { ok: false, errors: ["Trace both hood curves ('hoodProfile' and 'hoodPath') or neither."] };
 
   const xEnd = endX(type, 'front');
-  const curves = keys.map((k) => {
+  const solved = keys.map((k) => {
     const id = `curve@${k}`;
     const c = st.curves[id];
     const pts = inBox(ctx, id, 'front', ['d', 'y', 'z'], solveCurve(ctx, c, c.constraint, shell).map(({ p }): Vec3 => [xEnd - p[0], p[1], Math.abs(p[2])]));
@@ -476,13 +513,15 @@ export function solveFrontPanel(d: TypeDraft, type: VehicleType): StageSolve<Fro
     return { pts, sharp: st.params[`sharp_${k}`] === true };
   });
   if (ctx.errors.length) return { ok: false, errors: ctx.errors };
+  const curves = byHeight(st, keys, solved);
   const thickness = num(st.params.thickness) ?? PANEL_THICKNESS;
-  const panel: PatchPartDef = { id: 'frontPanel', kind: 'frontPanel', end: 'front', rearCopy: rearCopy(st), curves, thickness };
+  const copy = rearCopy(ctx, sil, 'front panel');
+  const panel: PatchPartDef = { id: 'frontPanel', kind: 'frontPanel', end: 'front', rearCopy: copy, curves, thickness };
   let hood: SweepPartDef | undefined;
   if (hasHood[0]) {
     const sweep = solveSweep(ctx, { profile: 'hoodProfile', path: 'hoodPath' });
     if (!sweep) return { ok: false, errors: ctx.errors };
-    hood = { id: 'hood', kind: 'hood', end: 'front', rearCopy: rearCopy(st), ...sweep };
+    hood = { id: 'hood', kind: 'hood', end: 'front', rearCopy: copy, ...sweep };
   }
   const value: FrontPanelParts = hood ? { panel, hood } : { panel };
   checkCandidate(ctx, d, 'frontPanel', { parts: hood ? [panel, hood] : [panel] }, 'front panel');

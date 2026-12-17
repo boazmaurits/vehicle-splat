@@ -424,7 +424,7 @@ export function StagePanel({ stage, view, type, stageView, cameras, photo, dispa
           <h3>Settings</h3>
           {paramFields}
           <label className="ed-check">
-            <input type="checkbox" disabled={!editable} checked={params.rearSameAsFront !== false} onChange={(e) => param('rearSameAsFront', e.target.checked)} /> {sameLabel}
+            <input type="checkbox" disabled={!editable} checked={typeof params.rearSameAsFront === 'boolean' ? params.rearSameAsFront : stage === 'silhouette' || !frozenSil?.rear} onChange={(e) => param('rearSameAsFront', e.target.checked)} /> {sameLabel}
           </label>
 
           <h3>Check</h3>

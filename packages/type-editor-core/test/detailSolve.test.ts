@@ -5,7 +5,7 @@ import { gvb15g, validateType, type DetailSilhouette, type Vec2, type Vec3, type
 import { sideFrame } from '../src/calibrate';
 import { draftToType } from '../src/derive';
 import { detailReducer, newDetailDraft, skeletonKey, type StageId, type StageState } from '../src/detailDraft';
-import { photoCameras, solveBumper, solveFrontPanel, solveSilhouette } from '../src/detailSolve';
+import { STAGE_CURVES, photoCameras, solveBumper, solveFrontPanel, solveSilhouette } from '../src/detailSolve';
 import { newDraft, type FrontCalib, type SideCalib, type TypeDraft } from '../src/draft';
 import { draftFromType } from '../src/inverse';
 import {
@@ -248,6 +248,75 @@ describe('pins and the rear', () => {
     const r2 = solveSilhouette(draft({ silhouette: stage({ curves: f.curves, params: { ...f.params, rearSameAsFront: false } }) }), gvb15g);
     expect(r2.ok).toBe(false);
     if (!r2.ok) expect(r2.errors.some((e) => e.includes('rear:sideTop'))).toBe(true);
+  });
+});
+
+describe('panel order, centre crossings and rear copies', () => {
+  const panelDraft = (c: Clicks, sil: DetailSilhouette = { front: TRUTH_SIL }) =>
+    draft({ silhouette: frozenSil(sil), frontPanel: stage(c) });
+  /** The panel clicks with curve@0 and curve@2 swapped: traced top first. */
+  const topFirst = (): Clicks => {
+    const c = clicksFor('frontPanel');
+    const rename: Record<string, string> = { 'curve@0': 'curve@2', 'curve@2': 'curve@0' };
+    return { ...c, curves: c.curves.map((x) => ({ ...x, id: rename[x.id] ?? x.id })) };
+  };
+  const meanY = (pts: Vec3[]) => pts.reduce((a, p) => a + p[1], 0) / pts.length;
+
+  it('panel curves traced top first still build bottom to top (I5)', () => {
+    const r = solveFrontPanel(panelDraft(topFirst()), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    const ys = r.value.panel.curves.map((c) => meanY(c.pts));
+    expect(ys).toEqual([...ys].sort((a, b) => a - b));
+    expect(r.value.panel.curves.map((c) => c.sharp)).toEqual([false, true, false]);
+  });
+
+  it('order_k overrides the height order (I5)', () => {
+    const c = topFirst();
+    // curve@0 is now the top curve: put it first
+    c.params = { ...c.params, order_0: 0, order_1: 1, order_2: 2 };
+    const r = solveFrontPanel(panelDraft(c), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    const ys = r.value.panel.curves.map((x) => meanY(x.pts));
+    expect(ys[0]).toBeGreaterThan(ys[2]);
+  });
+
+  it('an end outline traced across both halves keeps its right half and warns (I6)', () => {
+    const c = clicksFor('silhouette');
+    const end = c.curves.find((x) => x.id === 'endOutline')!;
+    const left = TRUTH_SIL.endOutline.slice(0, -1).reverse().map(([z, y]) => ({
+      obs: (['front', 'q34'] as const).map((k) => ({ photo: CAMS[k].image.key, px: CAMS[k].project([15, y, -z]) })),
+    }));
+    end.points = [...end.points, ...left];
+    const r = solveSilhouette(draft({ silhouette: stage(c) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.warnings.some((w) => w.includes("'endOutline'") && w.includes('centre plane') && w.includes('right half'))).toBe(true);
+    const got = r.value.front.endOutline;
+    // bottom centre to roof centre, no fold back down
+    expect(got[0][1]).toBeLessThan(got[got.length - 1][1]);
+    expect(got.length).toBe(end.points.length - left.length);
+    expect(STAGE_CURVES.silhouette.find((x) => x.id === 'endOutline')!.label).toMatch(/right half, bottom centre → roof centre/);
+    expect(STAGE_CURVES.silhouette.find((x) => x.id === 'section')!.label).toMatch(/right half, bottom centre → roof centre/);
+  });
+
+  it('rear copies default to the silhouette: off when the rear differs, with a warning when forced (I7)', () => {
+    const both: DetailSilhouette = { front: TRUTH_SIL, rear: TRUTH_SIL };
+    const b = solveBumper(draft({ silhouette: frozenSil(both), bumper: stage(clicksFor('bumper')) }), gvb15g);
+    if (!b.ok) throw new Error(b.errors.join('; '));
+    expect(b.value.rearCopy).toBe(false);
+    expect(b.warnings.some((w) => w.includes('rear'))).toBe(false);
+    const forced = clicksFor('bumper');
+    forced.params = { ...forced.params, rearSameAsFront: true };
+    const f = solveBumper(draft({ silhouette: frozenSil(both), bumper: stage(forced) }), gvb15g);
+    if (!f.ok) throw new Error(f.errors.join('; '));
+    expect(f.value.rearCopy).toBe(true);
+    expect(f.warnings.some((w) => w.includes('rear') && w.includes('differs'))).toBe(true);
+    const p = solveFrontPanel(panelDraft(clicksFor('frontPanel'), both), gvb15g);
+    if (!p.ok) throw new Error(p.errors.join('; '));
+    expect([p.value.panel.rearCopy, p.value.hood!.rearCopy]).toEqual([false, false]);
+    // a mirrored rear keeps copying by default
+    const same = solveBumper(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), bumper: stage(clicksFor('bumper')) }), gvb15g);
+    if (!same.ok) throw new Error(same.errors.join('; '));
+    expect(same.value.rearCopy).toBe(true);
   });
 });
 
