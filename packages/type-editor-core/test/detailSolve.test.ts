@@ -1,3 +1,4 @@
+import type * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildRig, silhouetteRingAt } from '@vs/rig-builder';
 import { gvb15g, validateType, type DetailSilhouette, type Vec2, type Vec3, type VehicleDetail, type VehicleType } from '@vs/vehicle-type';
@@ -432,6 +433,25 @@ describe('detail derive', () => {
     const checks = after.warnings.filter((w) => w.code === 'detail-needs-check');
     expect(checks.map((w) => w.step)).toEqual(['check', 'check']);
     expect(checks.map((w) => w.message).join(' ')).toMatch(/bumper.*frontPanel/);
+  
+    // re-freeze the silhouette with a changed value: the frozen bumper and its built geometry stay exactly as they were
+    const changed: DetailSilhouette = { front: { ...TRUTH_SIL, sideTop: TRUTH_SIL.sideTop.map(([dd, y], k): Vec2 => [dd, k === 1 ? y - 0.04 : y]) } };
+    d.detail = detailReducer(d.detail!, { type: 'freeze', stage: 'silhouette', frozen: { silhouette: changed } });
+    const refrozen = draftToType(d);
+    expect(refrozen.ok).toBe(true);
+    expect(refrozen.type.detail?.silhouette).toEqual(changed);
+    expect(refrozen.type.detail?.parts).toEqual(before.type.detail?.parts);
+    expect(refrozen.warnings.filter((w) => w.code === 'detail-needs-check')).toHaveLength(2);
+    const positions = (t: VehicleType, body: string, name: string) => {
+      const m = buildRig(t).getObjectByName(body)!.getObjectByName(name) as THREE.Mesh;
+      return Array.from(m.geometry.getAttribute('position').array);
+    };
+    expect(positions(refrozen.type, 'body_0', 'shell_0')).not.toEqual(positions(before.type, 'body_0', 'shell_0')); // the change is real
+    for (const [body, name] of [['body_0', 'part_bumper'], ['body_4', 'part_bumper_rear']]) {
+      const was = positions(before.type, body, name);
+      expect(was.length).toBeGreaterThan(0);
+      expect(positions(refrozen.type, body, name)).toEqual(was);
+    }
   });
 
   it('opening a type seeds the stage params, so re-solving keeps its settings (R14)', () => {
