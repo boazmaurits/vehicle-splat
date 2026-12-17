@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { DetailPartDef, VehicleType } from '@vs/vehicle-type';
 import { toBodyX } from './endLocal';
+import { TriangleGrid } from './triGrid';
 import { patchGeometry } from './patch';
 import { sweepGeometry } from './sweep';
 
@@ -60,8 +61,8 @@ function regionLength(type: VehicleType, i: number, end: 'front' | 'rear'): numb
 interface Placed {
   mesh: THREE.Mesh;
   end: 'front' | 'rear';
-  /** double-sided identity probe sharing the mesh geometry */
-  probe: THREE.Mesh;
+  /** double-sided ray grid over the mesh geometry */
+  probe: TriangleGrid;
   box: THREE.Box3;
 }
 
@@ -81,9 +82,7 @@ export function addDetailParts(type: VehicleType, i: number, body: THREE.Group):
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, partMaterial());
     mesh.name = name;
-    const probe = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
-    probe.updateMatrixWorld(true);
-    placed.push({ mesh, end, probe, box: geo.boundingBox!.clone() });
+    placed.push({ mesh, end, probe: new TriangleGrid(geo), box: geo.boundingBox!.clone() });
   };
   for (const p of parts) {
     if (i === 0 && p.end === 'front') place(p, 'front', `part_${p.id}`);
@@ -122,7 +121,6 @@ function recessShell(type: VehicleType, i: number, geo: THREE.BufferGeometry, pl
     else groups.set(key, [k]);
   }
 
-  const ray = new THREE.Raycaster();
   const reach = COVER_REACH + COVER_BACKOFF;
   const v = new THREE.Vector3(), n = new THREE.Vector3(), o = new THREE.Vector3();
   let moved = false;
@@ -136,12 +134,10 @@ function recessShell(type: VehicleType, i: number, geo: THREE.BufferGeometry, pl
     for (const p of placed) {
       if (p.box.distanceToPoint(v) > reach) continue;
       o.copy(v).addScaledVector(n, -COVER_BACKOFF);
-      ray.set(o, n);
-      ray.far = reach;
-      const hits = ray.intersectObject(p.probe, false);
+      const hits = p.probe.intersect(o, n, 0, reach);
       if (hits.length === 0) continue;
       const outer = hits[hits.length - 1].distance - COVER_BACKOFF; // along n from v
-      const depth = partDepth(ray, p.probe, o.copy(v).addScaledVector(n, outer), n);
+      const depth = partDepth(p.probe, o.copy(v).addScaledVector(n, outer), n);
       if (depth === undefined) continue;
       shift = Math.min(shift, outer - depth - RECESS_GAP);
     }
@@ -159,14 +155,12 @@ function recessShell(type: VehicleType, i: number, geo: THREE.BufferGeometry, pl
 }
 
 /** Depth of the part along −n behind its outer-surface point `p`: the distance to where the inward ray leaves it. */
-function partDepth(ray: THREE.Raycaster, probe: THREE.Mesh, p: THREE.Vector3, n: THREE.Vector3): number | undefined {
+function partDepth(probe: TriangleGrid, p: THREE.Vector3, n: THREE.Vector3): number | undefined {
   const lift = 1e-4;
   const dir = n.clone().negate();
-  ray.set(p.clone().addScaledVector(n, lift), dir);
-  ray.far = Infinity;
-  for (const h of ray.intersectObject(probe, false)) {
+  for (const h of probe.intersect(p.clone().addScaledVector(n, lift), dir)) {
     // the outer face itself is entered at ~lift; the first face crossed leaving the part is its inner side
-    if (h.distance > lift * 2 && h.face && h.face.normal.dot(dir) > 0) return h.distance - lift;
+    if (h.distance > lift * 2 && h.normal.dot(dir) > 0) return h.distance - lift;
   }
   return undefined;
 }

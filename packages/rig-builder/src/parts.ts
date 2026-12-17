@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TriangleGrid } from './triGrid';
 import { endRegionStart, regionEnds, type DoorDef, type PlaneDef, type VehicleType } from '@vs/vehicle-type';
 
 const LEAF_THICKNESS = 0.04;
@@ -39,20 +40,19 @@ const PROBE_DISTANCE = 10;
  * surface hit of its centre and corners (raycast from outside towards -n) and then pushed `offset` further out. If no
  * ray hits a surface the authored position is kept and `warn` is called with the plane's node name.
  */
-function planeMesh(def: PlaneDef, name: string, material: THREE.Material, offset: number, surfaces: THREE.Mesh[], warn: (msg: string) => void): THREE.Mesh {
+function planeMesh(def: PlaneDef, name: string, material: THREE.Material, offset: number, surfaces: TriangleGrid[], warn: (msg: string) => void): THREE.Mesh {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(def.size[0], def.size[1]), material);
   const n = planeNormal(def.side);
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
   const p = new THREE.Vector3(...def.position);
   const u = new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion);
   const v = new THREE.Vector3(0, 1, 0).applyQuaternion(mesh.quaternion);
-  const ray = new THREE.Raycaster();
   let outermost = -Infinity; // shell position along n, relative to the authored plane
   for (const [a, b] of [[0, 0], [-1, -1], [1, -1], [1, 1], [-1, 1]]) {
     const q = p.clone().addScaledVector(u, (a * def.size[0]) / 2).addScaledVector(v, (b * def.size[1]) / 2);
-    ray.set(q.addScaledVector(n, PROBE_DISTANCE), n.clone().negate());
-    const hit = ray.intersectObjects(surfaces, false)[0];
-    if (hit) outermost = Math.max(outermost, PROBE_DISTANCE - hit.distance);
+    const origin = q.addScaledVector(n, PROBE_DISTANCE), dir = n.clone().negate();
+    const first = Math.min(...surfaces.map((g) => g.intersect(origin, dir)[0]?.distance ?? Infinity));
+    if (Number.isFinite(first)) outermost = Math.max(outermost, PROBE_DISTANCE - first);
   }
   if (!Number.isFinite(outermost)) warn(`${name}: kept authored position, no shell surface found`);
   mesh.position.copy(p).addScaledVector(n, (Number.isFinite(outermost) ? outermost : 0) + offset);
@@ -198,15 +198,11 @@ function buildPantograph(type: VehicleType, x: number): THREE.Group {
 /** Adds doors, running gear, pantograph, lights, signs, fleet planes and interior to `body` (section-local coordinates). */
 export function addParts(type: VehicleType, i: number, body: THREE.Group, counters: PartCounters, warn: (msg: string) => void = () => {}): void {
   const section = type.sections[i];
-  // Raycast probes in body-local coordinates (identity transform), double-sided so either winding is hit: the shell
-  // and the detail parts (part_*), so planes snap to the outermost of them.
+  // Raycast grids in body-local coordinates, double-sided so either winding is hit: the shell and the detail parts
+  // (part_*), so planes snap to the outermost of them.
   const shell = body.getObjectByName(`shell_${i}`) as THREE.Mesh;
   const surfaces = [shell, ...body.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name.startsWith('part_'))];
-  const probes = surfaces.map((m) => {
-    const p = new THREE.Mesh(m.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
-    p.updateMatrixWorld(true);
-    return p;
-  });
+  const probes = surfaces.map((m) => new TriangleGrid(m.geometry));
 
   body.add(buildInterior(type, i));
   for (const d of section.doors) body.add(buildDoor(type, d));

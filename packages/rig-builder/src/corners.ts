@@ -1,8 +1,9 @@
 /**
- * A traced vertex closer than this (m) to the straight line through its kept neighbours adds no shape: the mesh passes
- * through it anyway. Far below the 1 mm detail tolerance, near the float32 precision of the vertex positions.
+ * A traced vertex closer than this (m) to the simplified polyline through the kept vertices is dropped before it adds
+ * ring parameters, stations or patch columns: DETAIL_TOL / 2, so the shape stays within the detail tolerance while hand
+ * tracing (never exactly collinear) does not multiply the mesh (R19, spec §5: the UI must not freeze).
  */
-export const CORNER_TOL = 1e-5;
+export const TRACE_TOL = 0.0005;
 
 /** Distance from p to the segment a–b, in any dimension. */
 function segmentDist(p: readonly number[], a: readonly number[], b: readonly number[]): number {
@@ -13,13 +14,15 @@ function segmentDist(p: readonly number[], a: readonly number[], b: readonly num
 }
 
 /**
- * Indices of the vertices that shape a polyline (Douglas–Peucker at `tol`): the first and the last, and every vertex
- * further than `tol` from the simplified polyline. Every dropped vertex lies within `tol` of it.
+ * Indices of the vertices that shape a polyline (Douglas–Peucker at `tol`): the first and the last, every index in
+ * `always` (sharp vertices), and every vertex further than `tol` from the simplified polyline between them. Every
+ * dropped vertex lies within `tol` of it.
  */
-export function cornerIndices(pts: readonly (readonly number[])[], tol = CORNER_TOL): number[] {
+export function cornerIndices(pts: readonly (readonly number[])[], tol = TRACE_TOL, always: readonly number[] = []): number[] {
   if (pts.length <= 2) return pts.map((_, k) => k);
-  const keep = new Set([0, pts.length - 1]);
-  const stack: [number, number][] = [[0, pts.length - 1]];
+  const fixed = [...new Set([0, pts.length - 1, ...always.filter((k) => k > 0 && k < pts.length - 1)])].sort((a, b) => a - b);
+  const keep = new Set(fixed);
+  const stack: [number, number][] = fixed.slice(1).map((b, j) => [fixed[j], b]);
   while (stack.length) {
     const [a, b] = stack.pop()!;
     let far = -1, best = tol;

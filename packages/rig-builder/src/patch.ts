@@ -19,7 +19,7 @@ function vertexParams(pts: Vec3[]): number[] {
 
 /**
  * The shared column parameters: every curve's own vertex parameters (closer than 1e-6 merged), so each curve keeps its
- * traced vertices (`cornerIndices`: a vertex within CORNER_TOL of the line through its neighbours is on the grid anyway), plus `across` evenly spaced parameters, skipping those within 1e-3 of a vertex parameter.
+ * traced vertices (simplified at TRACE_TOL by `cornerIndices`, so hand-traced noise does not multiply the columns), plus `across` evenly spaced parameters, skipping those within 1e-3 of a vertex parameter.
  */
 function columnParams(curves: { pts: Vec3[] }[], across: number): number[] {
   const merge = (vs: number[]) => vs.sort((a, b) => a - b).filter((u, k, a) => k === 0 || u - a[k - 1] >= PARAM_MERGE);
