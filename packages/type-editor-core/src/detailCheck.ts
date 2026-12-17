@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Vec3, VehicleType } from '@vs/vehicle-type';
+import type { DetailSilhouette, Vec3, VehicleType } from '@vs/vehicle-type';
 import type { StageId, TracedCurve } from './detailDraft';
 import { constraintFor, photoCameras } from './detailSolve';
 import type { TypeDraft } from './draft';
@@ -51,21 +51,24 @@ function meshesOf(root: THREE.Object3D, name: string): THREE.Mesh[] {
   return out;
 }
 
-/** Triangles of the end-region of `shell_i`: all vertices within `start` of the extreme. */
-function endRegion(set: TriangleSet, root: THREE.Object3D, shell: string, end: 'front' | 'rear', xEnd: number, start: number) {
+/** Triangles of the end region of an end's envelope: all vertices within `start` of the extreme. */
+function endRegion(set: TriangleSet, type: VehicleType, sil: DetailSilhouette, end: 'front' | 'rear', start: number) {
+  const xEnd = endXOf(type, end);
   const inside = (v: THREE.Vector3) => (end === 'front' ? v.x >= xEnd - start - 1e-6 : v.x <= xEnd + start + 1e-6);
-  for (const m of meshesOf(root, shell)) set.add(m, (a, b, c) => inside(a) && inside(b) && inside(c));
+  set.add(envelopeShell(type, sil, end), (a, b, c) => inside(a) && inside(b) && inside(c));
 }
 
-/** The stage's built mesh triangles, in the vehicle frame. */
+/**
+ * The stage's built mesh triangles, in the vehicle frame. The silhouette is the envelope (the end shells without the
+ * recess under frozen parts), as the photos show it.
+ */
 function stageTriangles(stage: CheckedStage, type: VehicleType, root: THREE.Object3D): TriangleSet {
   const set = new TriangleSet();
-  const last = type.sections.length - 1;
   if (stage === 'silhouette') {
     const sil = type.detail?.silhouette;
     if (sil) {
-      endRegion(set, root, 'shell_0', 'front', endXOf(type, 'front'), sil.front.start);
-      if (sil.rear) endRegion(set, root, `shell_${last}`, 'rear', endXOf(type, 'rear'), sil.rear.start);
+      endRegion(set, type, sil, 'front', sil.front.start);
+      if (sil.rear) endRegion(set, type, sil, 'rear', sil.rear.start);
     }
   } else {
     for (const id of stage === 'bumper' ? ['bumper'] : ['frontPanel', 'hood']) for (const m of meshesOf(root, `part_${id}`)) set.add(m);
@@ -74,8 +77,8 @@ function stageTriangles(stage: CheckedStage, type: VehicleType, root: THREE.Obje
 }
 
 /**
- * Distance from each solved traced point of a stage to the built stage mesh (silhouette: the end regions of the end
- * shells; bumper and front panel: their parts, the hood included), and per observing photo the pixel distance between
+ * Distance from each solved traced point of a stage to the built stage mesh (silhouette: the end regions of the
+ * envelope, the end shells built without parts; bumper and front panel: their parts, the hood included), and per observing photo the pixel distance between
  * the click and the projection of the nearest mesh point. Points are re-solved the way the solver does; unresolved
  * points are skipped. `root` is the built rig, with `type` carrying the stage's frozen value.
  */

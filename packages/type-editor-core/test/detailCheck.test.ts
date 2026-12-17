@@ -64,6 +64,23 @@ describe('detail check metrics', () => {
     expect(r.rmsM).toBeLessThanOrEqual(r.maxM);
   });
 
+  it('the silhouette is checked against the envelope, not the shell recessed under frozen parts (I3)', () => {
+    const { d, type, root } = setup({}, 'frontPanel');
+    const r = checkStage('silhouette', d, type, root);
+    expect(r.rows.length).toBeGreaterThan(100);
+    for (const row of r.rows) expect(row.distM, `${row.curveId}#${row.pointIndex}`).toBeLessThan(1e-3);
+  });
+
+  it('a rear silhouette is checked against the rear envelope (I3)', () => {
+    const rear = { ...clicksFor('silhouette'), curves: [...clicksFor('silhouette').curves, ...clicksFor('silhouette', 'rear').curves] };
+    rear.params = { ...rear.params, ...clicksFor('silhouette', 'rear').params, rearSameAsFront: false };
+    const both: VehicleDetail = { ...TRUTH, silhouette: { front: TRUTH_SIL, rear: TRUTH_SIL } };
+    const { d, type, root } = setup({ silhouette: rear }, 'frontPanel', both);
+    const r = checkStage('silhouette', d, type, root);
+    expect(r.rows.filter((x) => x.curveId.startsWith('rear:')).length).toBeGreaterThan(100);
+    for (const row of r.rows) expect(row.distM, `${row.curveId}#${row.pointIndex}`).toBeLessThan(1e-3);
+  });
+
   it('flags an end outline that disagrees with the traced one', () => {
     // a dent in the built end outline between the plan heights, which the builder's normalisation cannot undo
     const dented = structuredClone(TRUTH_SIL);

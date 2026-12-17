@@ -15,13 +15,15 @@ export function endX(type: VehicleType, end: 'front' | 'rear'): number {
 }
 
 /**
- * The front envelope: `shell_0` built from `sil` alone (no parts), in the vehicle frame. Bumper snapping and
- * `surface` tracing use it, so a frozen part depends on the frozen silhouette only.
+ * The envelope of an end (default the front): the end shell (`shell_0`, or the last section's at the rear) built from
+ * `sil` alone (no parts, so not recessed), in the vehicle frame. Bumper snapping, `surface` tracing and the silhouette
+ * check use it, so a frozen part depends on the frozen silhouette only.
  */
-export function envelopeShell(type: VehicleType, sil: DetailSilhouette): THREE.Mesh {
-  const body = buildBody({ ...type, detail: { silhouette: sil, parts: [] } }, 0);
+export function envelopeShell(type: VehicleType, sil: DetailSilhouette, end: 'front' | 'rear' = 'front'): THREE.Mesh {
+  const i = end === 'front' ? 0 : type.sections.length - 1;
+  const body = buildBody({ ...type, detail: { silhouette: sil, parts: [] } }, i);
   body.updateMatrixWorld(true);
-  return body.getObjectByName('shell_0') as THREE.Mesh;
+  return body.getObjectByName(`shell_${i}`) as THREE.Mesh;
 }
 
 /** End-local d of the front envelope at height y and half-width z: where a −x ray meets it; undefined on a miss. */
