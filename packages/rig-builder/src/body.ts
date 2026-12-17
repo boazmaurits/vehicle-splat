@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { sectionOffsets, type NoseDef, type VehicleType } from '@vs/vehicle-type';
+import { sectionOffsets, type EndSilhouette, type NoseDef, type VehicleType } from '@vs/vehicle-type';
 import { loftSection, sampleNose, type Aperture } from './loft';
+import { endOf, toBodyX } from './endLocal';
+import { endStations, halfWidthAt, ringSize, silhouetteRing } from './silhouette';
 
 const FLOOR_THICKNESS = 0.05;
 const FLOOR_SIDE_INSET = 0.3; // per side, keeps the floor box inside the (possibly narrowed) shell
@@ -21,15 +23,22 @@ export function shellApertures(type: VehicleType, i: number): Aperture[] {
  * Floor slab, top at floorHeight. Plan outline is a rectangle (width - 2*inset wide) that, in a nose section,
  * tapers with the nose widthScale so it stays inside the narrowed shell.
  */
-function floorGeometry(type: VehicleType, i: number, nose?: { atFront: boolean; def: NoseDef }): THREE.BufferGeometry {
+function floorGeometry(
+  type: VehicleType,
+  i: number,
+  nose?: { atFront: boolean; def: NoseDef },
+  end?: { end: 'front' | 'rear'; sil: EndSilhouette },
+): THREE.BufferGeometry {
   const section = type.sections[i];
   const hw = type.specs.width / 2 - FLOOR_SIDE_INSET;
   const half = section.length / 2 - FLOOR_END_INSET;
-  const sign = nose?.atFront ? 1 : -1;
+  const sign = end ? (end.end === 'front' ? 1 : -1) : nose?.atFront ? 1 : -1;
   const noseLen = nose ? Math.min(nose.def.length, section.length) : 0;
   // (x, half-width) along the nose end, from the start of the nose to the extreme.
   const edge: [number, number][] = [];
-  if (nose && noseLen > 0) {
+  if (end) {
+    edge.push(...silhouetteFloorEdge(type, i, end.end, end.sil, hw));
+  } else if (nose && noseLen > 0) {
     const x0 = sign * (section.length / 2 - noseLen);
     for (let k = 0; k <= NOSE_STEPS; k++) {
       const t = k / NOSE_STEPS;
@@ -47,21 +56,48 @@ function floorGeometry(type: VehicleType, i: number, nose?: { atFront: boolean; 
   return geo;
 }
 
+/**
+ * Floor edge (x, half-width) over a silhouette end region, from d = start to the extreme: at each ring station the
+ * ring's half-width at floorHeight minus FLOOR_SIDE_INSET (at most `hw`). The floor steps in at d = start, where the
+ * full-width floor of the loft meets the narrower end rule, and it ends early where the ring no longer leaves room.
+ */
+function silhouetteFloorEdge(type: VehicleType, i: number, end: 'front' | 'rear', sil: EndSilhouette, hw: number): [number, number][] {
+  const { crossSection, specs } = type;
+  const start = Math.min(sil.start, type.sections[i].length);
+  const n = ringSize(crossSection, sil);
+  const ds = endStations(start).filter((d) => d > FLOOR_END_INSET + 1e-9);
+  ds.unshift(FLOOR_END_INSET);
+  const edge: [number, number][] = [[toBodyX(type, i, end, start), hw]];
+  for (let k = ds.length - 1; k >= 0; k--) {
+    const ringHw = halfWidthAt(silhouetteRing(crossSection, sil, ds[k], n), specs.floorHeight) ?? 0;
+    const w = Math.min(hw, ringHw - FLOOR_SIDE_INSET);
+    if (w <= 0) break;
+    const x = toBodyX(type, i, end, ds[k]);
+    const prev = edge[edge.length - 1];
+    if (Math.abs(prev[0] - x) < 1e-9 && Math.abs(prev[1] - w) < 1e-9) continue;
+    edge.push([x, w]);
+  }
+  return edge;
+}
+
 /** Group `body_{i}` (shell_{i} + floor_{i}) positioned at its section offset; origin on the centreline at top of rail. */
 export function buildBody(type: VehicleType, i: number): THREE.Group {
   const section = type.sections[i];
   const last = type.sections.length - 1;
   const { floorHeight, width } = type.specs;
 
-  const nose = section.nose && (i === 0 || i === last) ? { atFront: i === 0, def: section.nose } : undefined;
+  // a silhouette replaces the nose (which is kept in the type for compatibility but ignored)
+  const end = endOf(type, i);
+  const nose = !type.detail?.silhouette && section.nose && (i === 0 || i === last) ? { atFront: i === 0, def: section.nose } : undefined;
+  const ends = end && { [end.end]: end.sil };
   const group = new THREE.Group();
   group.name = `body_${i}`;
   group.position.set(sectionOffsets(type)[i], 0, 0);
 
-  const shell = new THREE.Mesh(loftSection(type.crossSection, section.length, nose, 4, floorHeight, shellApertures(type, i)), shellMaterial());
+  const shell = new THREE.Mesh(loftSection(type.crossSection, section.length, nose, 4, floorHeight, shellApertures(type, i), ends), shellMaterial());
   shell.name = `shell_${i}`;
 
-  const floor = new THREE.Mesh(floorGeometry(type, i, nose), floorMaterial());
+  const floor = new THREE.Mesh(floorGeometry(type, i, nose, end), floorMaterial());
   floor.name = `floor_${i}`;
 
   group.add(shell, floor);
