@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { buildRig } from '@vs/rig-builder';
-import type { ImageRef, Px } from '@vs/type-editor-core';
+import type { ImageCamera, Px } from '@vs/type-editor-core';
 import type { VehicleType } from '@vs/vehicle-type';
 
 /** Meshes outlined: shells, bellows, door leaves, the lamp/sign/fleet planes and the detail parts. */
@@ -121,7 +121,9 @@ export function viewSegments(e: RigEdges, cam: THREE.Camera): Float32Array {
 }
 
 /** Segments projected to natural image pixels (pairs of points). */
-export function projectSegments(segs: Float32Array, cam: THREE.Camera, image: ImageRef): Px[] {
+export function projectSegments(segs: Float32Array, camera: ImageCamera): Px[] {
+  const { image } = camera;
+  const cam = camera.three();
   const out: Px[] = new Array(segs.length / 3);
   const v = new THREE.Vector3();
   for (let k = 0; k < out.length; k++) {

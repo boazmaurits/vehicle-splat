@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { endOverlayCamera, sideOverlayCamera, type FrontCalib, type SideCalib, type TypeDraft } from '@vs/type-editor-core';
+import { endCamera, sideCamera, type FrontCalib, type SideCalib, type TypeDraft } from '@vs/type-editor-core';
 import type { VehicleType } from '@vs/vehicle-type';
 import type { Guide } from './ImageCanvas';
 import { projectSegments, rigEdges, viewSegments, type RigEdges } from './overlayEdges';
@@ -42,8 +42,8 @@ export function useOverlayGuide(
   const shown = draft.side.shownSide;
   const points = useMemo(() => {
     if (!edges || !image || !calib) return undefined;
-    const cam = view === 'side' ? sideOverlayCamera(calib as SideCalib, L, image, shown) : endOverlayCamera(calib as FrontCalib, W, image, view);
-    return projectSegments(viewSegments(edges, cam), cam, image);
+    const camera = view === 'side' ? sideCamera(calib as SideCalib, L, image, shown) : endCamera(calib as FrontCalib, W, image, view);
+    return projectSegments(viewSegments(edges, camera.three()), camera);
   }, [edges, image, calib, view, L, W, shown]);
   return useMemo(
     () => (points ? { id: `overlay:${view}`, kind: 'segments', points, color, opacity, draggable: false } : undefined),

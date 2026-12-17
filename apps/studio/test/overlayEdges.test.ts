@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { gvb15g } from '@vs/vehicle-type';
-import { draftToType, newDraft, endOverlayCamera, projectToPx, sideOverlayCamera, type ImageRef, type SideCalib } from '@vs/type-editor-core';
+import { draftToType, newDraft, endOverlayCamera, projectToPx, sideCamera, sideOverlayCamera, solvePinhole, type ImageRef, type SideCalib } from '@vs/type-editor-core';
+import { CALIB_POINTS, POSES } from '../../../packages/type-editor-core/test/helpers/cameras';
 import { projectSegments, rigEdges, viewSegments } from '../src/editor/overlayEdges';
 
 const IMG: ImageRef = { key: 's', width: 2576, height: 1449, name: 'side.png' };
@@ -47,9 +48,22 @@ describe('overlay edges', () => {
 
   it('projects with the camera into natural pixels', () => {
     const segs = new Float32Array([gvb15g.specs.length / 2, 0, 0, 0, H, 0]);
-    const px = projectSegments(segs, cam, IMG);
+    const px = projectSegments(segs, sideCamera(SIDE, gvb15g.specs.length, IMG, 'R'));
     expect(px).toHaveLength(2);
     expect(px[0][0]).toBeCloseTo(projectToPx(cam, IMG, [15, 0, 0])[0], 3);
     expect(px[1][1]).toBeCloseTo(projectToPx(cam, IMG, [0, H, 0])[1], 3);
+  });
+
+  it('a perspective camera lands silhouette corners on the photo', () => {
+    const cam = POSES.threeQuarterFront();
+    const solved = solvePinhole(CALIB_POINTS.map((c) => ({ pointId: c.id, p: c.p, px: cam.project(c.p) })), cam.image);
+    if (!solved.ok) throw new Error(solved.error);
+    const corners: [number, number, number][] = [[15, 0.3, 1.2], [15, 3.5, -1.0], [-15, 0.3, 1.2], [5, 2.2, 1.2]];
+    const segs = new Float32Array(corners.flat());
+    const px = projectSegments(segs, solved.camera);
+    corners.forEach((c, k) => {
+      const want = cam.project(c);
+      expect(Math.hypot(px[k][0] - want[0], px[k][1] - want[1])).toBeLessThan(1);
+    });
   });
 });
