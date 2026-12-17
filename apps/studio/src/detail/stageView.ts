@@ -123,14 +123,15 @@ export function curveConstraint(c: TracedCurve, params: StageState['params'], ty
  * The stage's traced points as seen on one photo, per curve: the points clicked on this photo as a solid polyline,
  * and the points clicked only on other photos, solved and projected with this photo's camera, as a dashed one.
  * Points that do not resolve (or a photo without a camera) give no dashed vertex. Pass the view: its photos carry
- * the cameras and weights. `cams` and `surface` (the frozen silhouette's envelope) may be passed to reuse them.
+ * the cameras and weights. `cams` and `surface` (the frozen silhouette's envelope) may be passed to reuse them;
+ * `reproject: false` gives the own clicks only (no solving).
  */
 export function curveGuides(
   stage: StageId,
   d: TypeDraft,
   photoKey: string,
   type: VehicleType,
-  opts: { cams?: Map<string, SolveResult>; surface?: THREE.Object3D } = {},
+  opts: { cams?: Map<string, SolveResult>; surface?: THREE.Object3D; reproject?: boolean } = {},
 ): CurveGuide[] {
   const st = d.detail?.stages[stage];
   if (!st) return [];
@@ -148,7 +149,7 @@ export function curveGuides(
     const c = st.curves[id];
     const own: { px: Px; k: number }[] = [];
     const other: { px: Px; k: number }[] = [];
-    const con = here?.ok ? curveConstraint(c, st.params, type) : undefined;
+    const con = here?.ok && opts.reproject !== false ? curveConstraint(c, st.params, type) : undefined;
     c.points.forEach((pt, k) => {
       const mine = pt.obs.find((o) => o.photo === photoKey);
       if (mine) {
@@ -211,6 +212,26 @@ export function setObs(c: TracedCurve, k: number, photo: string, px: Px): Traced
     ...c,
     points: c.points.map((p, i) => (i !== k ? p : { obs: [...p.obs.filter((o) => o.photo !== photo), { photo, px }] })),
   };
+}
+
+/** A panel curve as a 3D fold (`free`: each point clicked on two photos) or on the frozen envelope (`surface`). */
+export function setFold(c: TracedCurve, on: boolean): TracedCurve {
+  return { ...c, constraint: on ? { kind: 'free' } : { kind: 'surface' } };
+}
+
+/** Points of a `free` curve clicked on fewer than two photos: they cannot be triangulated yet. */
+export function needsSecondPhoto(c: TracedCurve): number[] {
+  if (c.constraint.kind !== 'free') return [];
+  return c.points.flatMap((p, k) => (new Set(p.obs.map((o) => o.photo)).size < 2 ? [k] : []));
+}
+
+/**
+ * A click on a photo while adding points: on a `free` curve it completes the first point that has no click on this
+ * photo and is seen on fewer than two photos; otherwise it adds a new point at the end.
+ */
+export function placeClick(c: TracedCurve, photo: string, px: Px): TracedCurve {
+  const k = needsSecondPhoto(c).find((i) => !c.points[i].obs.some((o) => o.photo === photo));
+  return k === undefined ? addPoint(c, photo, px) : setObs(c, k, photo, px);
 }
 
 export const addPoint = (c: TracedCurve, photo: string, px: Px): TracedCurve => ({ ...c, points: [...c.points, { obs: [{ photo, px }] }] });

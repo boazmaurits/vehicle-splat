@@ -151,3 +151,16 @@ describe('plan 2 photo sources', () => {
     expect(detailReducer(g, { type: 'setPlan2Source', view: 'side', source: 'real' }).plan2Sources).toEqual({ side: 'real' });
   });
 });
+
+describe('clearing a param', () => {
+  it('clearParam removes the key so the default applies again; absent or not editable returns the same reference', () => {
+    const d = detailReducer(newDetailDraft(type), { type: 'setParam', stage: 'silhouette', key: 'start', value: 1.2 });
+    const e = detailReducer(d, { type: 'clearParam', stage: 'silhouette', key: 'start' });
+    expect(e.stages.silhouette?.params).toEqual({});
+    expect('start' in e.stages.silhouette!.params).toBe(false);
+    expect(d.stages.silhouette?.params).toEqual({ start: 1.2 });
+    expect(detailReducer(e, { type: 'clearParam', stage: 'silhouette', key: 'start' })).toBe(e);
+    const f = all();
+    expect(detailReducer(f, { type: 'clearParam', stage: 'bumper', key: 'k' })).toBe(f);
+  });
+});

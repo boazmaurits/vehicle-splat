@@ -11,7 +11,7 @@ import { getImage } from '../storage';
 import { StepLayout } from '../editor/steps/shared';
 import { STAGE_LABELS, stageStatus } from './StageList';
 import {
-  addPoint, applySuggestion, curveGuides, curveSlots, freezeGate, isSolved, newCurve, nextRepeatId, removePoint, setObs,
+  applySuggestion, curveGuides, curveSlots, freezeGate, isSolved, needsSecondPhoto, newCurve, nextRepeatId, placeClick, removePoint, setFold, setObs,
   slotIds, solveStage, stageType, suggestStatus, toggleSharp, type CurveSlot, type SolvedStage, type StageResult,
 } from './stageView';
 import type { SegmenterState } from './useSegmenter';
@@ -62,11 +62,16 @@ const curveLabel = (stage: SolvedStage, id: string) => {
   const def = STAGE_CURVES[stage].find((c) => c.id === name);
   return `${prefix ? 'Rear: ' : ''}${def?.label ?? name}${key !== undefined ? ` (${key})` : ''}`;
 };
+/** Curves whose per-vertex sharp flags a solver reads: the sweep profiles (the bumper's and the hood's). */
+const SHARP_VERTEX_CURVES = new Set(['profile', 'hoodProfile']);
 const cm = (m: number) => `${(m * 100).toFixed(1)} cm`;
 
-/** A number param; empty until set. Commits finite values ≥ 0 (> 0 with `positive`). */
-function ParamField({ label, value, fallback, onCommit, unit = 'm', positive = true, disabled }: {
-  label: string; value: number | boolean | undefined; fallback?: number; onCommit: (v: number) => void; unit?: string; positive?: boolean; disabled: boolean;
+/** A number param; empty until set. Commits finite values ≥ 0 (> 0 with `positive`); emptying it clears the param. */
+function ParamField({ label, value, fallback, onCommit, onClear, unit = 'm', positive = true, disabled }: {
+  label: string; value: number | boolean | undefined; fallback?: number; onCommit: (v: number) => void;
+  /** An emptied field: the param is removed, so its default applies again. */
+  onClear: () => void;
+  unit?: string; positive?: boolean; disabled: boolean;
 }) {
   const current = typeof value === 'number' ? value : undefined;
   const [text, setText] = useState(current === undefined ? '' : String(current));
@@ -88,7 +93,8 @@ function ParamField({ label, value, fallback, onCommit, unit = 'm', positive = t
         onChange={(e) => {
           setText(e.target.value);
           const v = Number(e.target.value);
-          if (e.target.value !== '' && Number.isFinite(v) && (positive ? v > 0 : v >= 0)) onCommit(v);
+          if (e.target.value === '') onClear();
+          else if (Number.isFinite(v) && (positive ? v > 0 : v >= 0)) onCommit(v);
         }}
       />
       <span className="ed-muted">{unit}</span>
@@ -139,10 +145,18 @@ export function StagePanel({ stage, view, type, stageView, cameras, photo, dispa
   const frozenSil = detail.stages.silhouette?.frozen?.silhouette;
   // The frozen silhouette's envelope, for reprojecting `surface` curves.
   const surface = useMemo(() => (frozenSil ? envelopeShell(type, frozenSil) : undefined), [frozenSil, type]);
-  const curves = useMemo(
-    () => (photoKey ? curveGuides(stage, view, photoKey, type, { cams: cameras, surface }) : []),
-    [stage, view, photoKey, type, cameras, surface],
+  // This photo's clicks follow every edit (no solving); the reprojected points are solved on the debounced view, so
+  // a drag does not re-solve the curves on every pointer move.
+  const settledView = stageView.settled;
+  const own = useMemo(
+    () => (photoKey ? curveGuides(stage, view, photoKey, type, { cams: cameras, reproject: false }) : []),
+    [stage, view, photoKey, type, cameras],
   );
+  const reprojected = useMemo(
+    () => (photoKey && settledView ? curveGuides(stage, settledView, photoKey, type, { surface }).filter((g) => g.dashed) : []),
+    [stage, settledView, photoKey, type, surface],
+  );
+  const curves = useMemo(() => [...own, ...reprojected], [own, reprojected]);
 
   if (!isSolved(stage)) {
     return (
@@ -235,7 +249,7 @@ export function StagePanel({ stage, view, type, stageView, cameras, photo, dispa
   const ends = stage === 'silhouette' && params.rearSameAsFront === false ? ['', 'rear:'] : [''];
   const paramFields: ReactNode[] = [];
   const num = (key: string, text: string, fallback?: number) =>
-    paramFields.push(<ParamField key={key} label={text} value={params[key]} fallback={fallback} disabled={!editable} onCommit={(v) => param(key, v)} />);
+    paramFields.push(<ParamField key={key} label={text} value={params[key]} fallback={fallback} disabled={!editable} onCommit={(v) => param(key, v)} onClear={() => dispatch({ type: 'clearParam', stage, key })} />);
   if (stage === 'silhouette') {
     for (const prefix of ends) {
       const end = prefix ? 'Rear' : 'Front';
@@ -272,9 +286,9 @@ export function StagePanel({ stage, view, type, stageView, cameras, photo, dispa
       return;
     }
     if (!adding || !activeId) return;
-    const next = addPoint(curveOrNew(activeId), photoKey, px);
+    const next = placeClick(curveOrNew(activeId), photoKey, px);
     set(next);
-    setSelected(next.points.length - 1);
+    setSelected(next.points.length > (st?.curves[activeId]?.points.length ?? 0) ? next.points.length - 1 : null);
   };
   const onMovePoint = (curveId: string, k: number, px: Px) => {
     const c = st?.curves[curveId];
@@ -345,6 +359,22 @@ export function StagePanel({ stage, view, type, stageView, cameras, photo, dispa
                   <input type="checkbox" disabled={!editable} checked={params[`sharp_${activeKey.key}`] === true} onChange={(e) => param(`sharp_${activeKey.key}`, e.target.checked)} /> Sharp fold
                 </label>
               )}
+              {activeKey?.name === 'curve' && activeKey.key !== undefined && (
+                <label className="ed-check" title="Off: the curve lies on the frozen silhouette. On: each point is clicked in two photos and placed in 3D.">
+                  <input
+                    type="checkbox"
+                    disabled={!editable}
+                    checked={(active ?? curveOrNew(activeId)).constraint.kind === 'free'}
+                    onChange={(e) => set(setFold(curveOrNew(activeId), e.target.checked))}
+                    data-testid="fold-3d"
+                  /> Fold seen in two photos (3D)
+                </label>
+              )}
+              {active && needsSecondPhoto(active).length > 0 && (
+                <div className="ed-error" data-testid="fold-hint">
+                  Click each point in a second photo (point{needsSecondPhoto(active).length === 1 ? '' : 's'} {needsSecondPhoto(active).join(', ')}).
+                </div>
+              )}
               {active && active.points.length > 0 && (
                 <ul className="ed-list" data-testid="curve-points">
                   {active.points.map((p, k) => (
@@ -353,9 +383,11 @@ export function StagePanel({ stage, view, type, stageView, cameras, photo, dispa
                         <button className="link" onClick={() => setSelected(k)}>Point {k}</button>
                         <span className="ed-muted"> · {p.obs.length} photo{p.obs.length === 1 ? '' : 's'}</span>
                       </span>
-                      <label className="ed-muted" title="A hard edge at this point">
-                        <input type="checkbox" disabled={!editable} checked={active.sharp.includes(k)} onChange={() => set(toggleSharp(active, k))} /> sharp
-                      </label>
+                      {SHARP_VERTEX_CURVES.has(activeKey!.name) && (
+                        <label className="ed-muted" title="A hard edge at this point">
+                          <input type="checkbox" disabled={!editable} checked={active.sharp.includes(k)} onChange={() => set(toggleSharp(active, k))} /> sharp
+                        </label>
+                      )}
                       {editable && <button className="x" title="Remove this point" onClick={() => { set(removePoint(active, k)); setSelected(null); }}>×</button>}
                     </li>
                   ))}
@@ -380,6 +412,7 @@ export function StagePanel({ stage, view, type, stageView, cameras, photo, dispa
                   </>
                 )}
               </div>
+              {shownSuggestion && <p className="ed-note">Replaces the points between your first and last point, on all photos.</p>}
               {sugg.progress !== undefined && <progress className="ed-progress" max={100} value={sugg.progress} />}
               {sugg.message && <div className={segmenter.state.status === 'error' ? 'ed-error' : 'ed-note'} data-testid="suggest-status">{sugg.message}</div>}
               {suggestNote && segmenter.state.status !== 'error' && <p className="ed-note">{suggestNote}</p>}

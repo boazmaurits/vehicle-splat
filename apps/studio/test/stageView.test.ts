@@ -8,7 +8,7 @@ import {
   type DetailDraft, type DetailPhoto, type FrontCalib, type ImageRef, type Px, type SideCalib, type StageState, type TracedCurve, type TypeDraft,
 } from '@vs/type-editor-core';
 import {
-  applySuggestion, curveGuides, freezeGate, pressResolver, removePoint, stageType, suggestStatus, SUGGEST_UNAVAILABLE, type CurveGuide,
+  applySuggestion, curveGuides, freezeGate, needsSecondPhoto, placeClick, pressResolver, setFold, removePoint, stageType, suggestStatus, SUGGEST_UNAVAILABLE, type CurveGuide,
 } from '../src/detail/stageView';
 import { useSegmenter } from '../src/detail/useSegmenter';
 
@@ -35,6 +35,7 @@ const img = (key: string): ImageRef => ({ key, width: 2720, height: 1530, name: 
 const CAMS = {
   q34: lookAt([24, 2, 9], [8, 1.6, 0], 1800, img('q34')),
   front: lookAt([30, 8, 0.5], [5, 1.5, 0], 2400, img('front')),
+  side: lookAt([12, 1.8, 20], [12, 1.8, 0], 2400, img('side')),
 };
 
 // ---- a draft that derives (with a plan 2 side image), its type, and two calibrated photos ----
@@ -200,5 +201,58 @@ describe('curve editing', () => {
     const long = applySuggestion({ ...c, points: c.points.map((p, k) => (k === 4 ? { obs: [{ photo: 'p', px: [10, 0] as Px }] } : p)) }, 'p', square, true)!;
     expect(long.points.map((p) => p.obs[0].px)).toEqual([[0, 0], [0, 10], [10, 10], [10, 0], [99, 99]]);
     expect(applySuggestion(curve(1), 'p', square, false)).toBeUndefined();
+  });
+});
+
+describe('3D folds', () => {
+  /** A fold on the panel, off every plane: (d, y, z) points across the front. */
+  const FOLD: V[] = [[0.05, 1.4, 0], [0.1, 1.5, 0.4], [0.2, 1.6, 0.8]].map(([d, y, z]) => dyz(d, y, z));
+  const fold = (photos: (keyof typeof CAMS)[]): TracedCurve =>
+    setFold({
+      id: 'curve@0', constraint: { kind: 'surface' }, closed: false, sharp: [],
+      points: FOLD.map((p) => ({ obs: photos.map((k) => ({ photo: CAMS[k].image.key, px: CAMS[k].project(p) })) })),
+    }, true);
+  const panelDraft = (c: TracedCurve) =>
+    draftWith({ frontPanel: { status: 'inProgress', needsCheck: false, curves: { [c.id]: c }, params: {} } });
+
+  it('curveGuides can leave out the reprojection (own clicks only)', () => {
+    const d = panelDraft(fold(['q34', 'front']));
+    expect(curveGuides('frontPanel', d, 'side', TYPE, { reproject: false })).toEqual([]);
+    expect(curveGuides('frontPanel', d, 'q34', TYPE, { reproject: false })[0]).toMatchObject({ dashed: false, indices: [0, 1, 2] });
+  });
+
+  it('setFold switches a panel curve between free and surface', () => {
+    const c = fold(['q34']);
+    expect(c.constraint).toEqual({ kind: 'free' });
+    expect(setFold(c, false).constraint).toEqual({ kind: 'surface' });
+  });
+
+  it('a free fold clicked on two photos is triangulated and reprojected onto a third', () => {
+    const d = panelDraft(fold(['q34', 'front']));
+    const g = curveGuides('frontPanel', d, 'side', TYPE);
+    expect(g).toHaveLength(1);
+    expect(g[0]).toMatchObject({ curveId: 'curve@0', dashed: true, indices: [0, 1, 2] });
+    g[0].points.forEach((px, k) => {
+      const want = CAMS.side.project(FOLD[k]);
+      expect(Math.hypot(px[0] - want[0], px[1] - want[1])).toBeLessThan(0.5);
+    });
+    expect(needsSecondPhoto(d.detail!.stages.frontPanel!.curves['curve@0'])).toEqual([]);
+  });
+
+  it('a free point with one click stays unresolved and is reported', () => {
+    const c = fold(['q34', 'front']);
+    c.points[1] = { obs: [c.points[1].obs[0]] };
+    const d = panelDraft(c);
+    const g = curveGuides('frontPanel', d, 'side', TYPE);
+    expect(g[0].indices).toEqual([0, 2]);
+    expect(needsSecondPhoto(c)).toEqual([1]);
+    // a click on the second photo completes the first point that lacks it; a surface curve just gets a new point
+    const done = placeClick(c, 'front', [5, 5]);
+    expect(done.points).toHaveLength(3);
+    expect(done.points[1].obs.map((o) => o.photo)).toEqual(['q34', 'front']);
+    expect(needsSecondPhoto(done)).toEqual([]);
+    expect(placeClick(setFold(c, false), 'front', [5, 5]).points).toHaveLength(4);
+    // a surface curve needs no second photo
+    expect(needsSecondPhoto(setFold(c, false))).toEqual([]);
   });
 });

@@ -84,6 +84,7 @@ export type DetailAction =
   | { type: 'setCalibPair'; key: string; pointId: string; px: Px | null }
   | { type: 'setCurve'; stage: StageId; curve: TracedCurve } | { type: 'removeCurve'; stage: StageId; id: string }
   | { type: 'setParam'; stage: StageId; key: string; value: number | boolean }
+  | { type: 'clearParam'; stage: StageId; key: string }
   | { type: 'freeze'; stage: StageId; frozen: NonNullable<StageState['frozen']> }
   | { type: 'unfreeze'; stage: StageId } | { type: 'acknowledge'; stage: StageId }
   | { type: 'syncSkeleton'; key: string }
@@ -133,6 +134,15 @@ export function detailReducer(d: DetailDraft, a: DetailAction): DetailDraft {
     case 'setParam':
       if (!stageEditable(d, a.stage)) return d;
       return withStage(d, a.stage, (st) => touch({ ...st, params: { ...st.params, [a.key]: a.value } }));
+    case 'clearParam': {
+      // Removing the key lets the solver's default apply again.
+      if (!stageEditable(d, a.stage) || !(a.key in (d.stages[a.stage]?.params ?? {}))) return d;
+      return withStage(d, a.stage, (st) => {
+        const params = { ...st.params };
+        delete params[a.key];
+        return touch({ ...st, params });
+      });
+    }
     case 'freeze':
       if (!stageEditable(d, a.stage)) return d;
       return withStage(d, a.stage, (st) => ({ ...st, status: 'frozen', needsCheck: false, frozen: a.frozen }));
