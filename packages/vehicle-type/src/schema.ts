@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DETAIL_TOL, IdS, VehicleDetailS, type EndSilhouette, type VehicleDetail } from './detail';
 
 export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
@@ -11,15 +12,6 @@ const pos = z.number().finite().positive();
 const Vec2S = z.tuple([num, num]);
 const Vec3S = z.tuple([num, num, num]);
 const SideS = z.enum(['L', 'R']);
-/**
- * Ids that end up in node names (door_{id}, sign_{id}). glTF loaders sanitise other characters (spaces, '.', ':',
- * '/', brackets), which would break name lookups after a glb roundtrip, and splat files key on these names.
- */
-const IdS = z
-  .string()
-  .min(1)
-  .regex(/^[A-Za-z0-9_-]+$/, { message: 'id may only contain letters A-Z a-z, digits 0-9, "_" and "-" (it is used in node names)' });
-
 const SpecsS = z.object({ length: pos, width: pos, floorHeight: z.number().finite().nonnegative(), height: pos });
 const NoseStationS = z.object({ t: z.number().min(0).max(1), widthScale: z.number().min(0), heightScale: z.number().min(0) });
 const NoseS = z.object({ length: pos, stations: z.array(NoseStationS).min(2) });
@@ -62,6 +54,35 @@ export interface VehicleType {
   jointGap: number;
   /** front to rear */
   sections: SectionDef[];
+  /** frozen detail-shape data in end-local coordinates (see detail.ts) */
+  detail?: VehicleDetail;
+}
+
+/** d where the end region of section i starts: the silhouette start, else the nose length; undefined if none. */
+export function endRegionStart(type: VehicleType, i: number): number | undefined {
+  const sil = type.detail?.silhouette;
+  const last = type.sections.length - 1;
+  if (sil) {
+    if (i === 0) return sil.front.start;
+    if (i === last) return (sil.rear ?? sil.front).start;
+    return undefined;
+  }
+  return type.sections[i]?.nose?.length;
+}
+
+const ascending = (pts: number[]) => pts.every((v, k) => k === 0 || v >= pts[k - 1]);
+
+/** Half-width of the right-half outline at height y (largest z over the segments spanning y). */
+function halfWidthAt(outline: Vec2[], y: number): number | undefined {
+  let best: number | undefined;
+  for (let k = 1; k < outline.length; k++) {
+    const [z0, y0] = outline[k - 1];
+    const [z1, y1] = outline[k];
+    if (y < Math.min(y0, y1) - 1e-12 || y > Math.max(y0, y1) + 1e-12) continue;
+    const zz = y1 === y0 ? Math.max(z0, z1) : z0 + ((z1 - z0) * (y - y0)) / (y1 - y0);
+    if (best === undefined || zz > best) best = zz;
+  }
+  return best;
 }
 
 export const VehicleTypeSchema = z
@@ -73,6 +94,7 @@ export const VehicleTypeSchema = z
     crossSection: z.array(Vec2S).min(2),
     jointGap: z.number().finite().nonnegative(),
     sections: z.array(SectionS).min(1),
+    detail: VehicleDetailS.optional(),
   })
   .superRefine((t, ctx) => {
     const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
@@ -116,12 +138,13 @@ export const VehicleTypeSchema = z
         if (Math.abs(d.x) + d.width / 2 > s.length / 2 + 1e-9) {
           issue(['sections', i, 'doors', j], `door '${d.id}' extends outside the section`);
         }
-        if (s.nose) {
-          // nose is at the front of section 0 (also for a single-section vehicle), else at the rear of the last section
+        const regionStart = endRegionStart(t as VehicleType, i);
+        if (regionStart !== undefined && (s.nose || t.detail?.silhouette)) {
+          // nose / end region is at the front of section 0 (also for a single-section vehicle), else at the rear of the last section
           const front = i === 0;
           const edge = front ? d.x + d.width / 2 : -(d.x - d.width / 2);
-          if (edge > s.length / 2 - s.nose.length + 1e-9) {
-            issue(['sections', i, 'doors', j], `door '${d.id}' overlaps the nose taper`);
+          if (edge > s.length / 2 - regionStart + 1e-9) {
+            issue(['sections', i, 'doors', j], `door '${d.id}' overlaps the ${t.detail?.silhouette ? 'end region' : 'nose taper'}`);
           }
         }
       });
@@ -129,7 +152,90 @@ export const VehicleTypeSchema = z
         issue(['sections', i, 'nose'], 'nose is only allowed on the first or last section');
       }
     });
+
+    if (t.detail) checkDetail(t as VehicleType, issue);
   }) satisfies z.ZodType<VehicleType>;
+
+type IssueFn = (path: (string | number)[], message: string) => void;
+
+function checkDetail(t: VehicleType, issue: IssueFn): void {
+  const detail = t.detail!;
+  const { width, height } = t.specs;
+  const last = t.sections.length - 1;
+  const halfW = width / 2;
+
+  const checkPoint = (path: (string | number)[], endLen: number, d: number | undefined, y: number | undefined, zz: number | undefined) => {
+    if (d !== undefined && (d < -DETAIL_TOL || d > endLen + DETAIL_TOL)) issue(path, `d=${d} is outside the end section (length ${endLen})`);
+    if (zz !== undefined && zz > halfW + DETAIL_TOL) issue(path, `z=${zz} exceeds specs.width/2 ${halfW}`);
+    if (zz !== undefined && zz < -DETAIL_TOL) issue(path, `z=${zz} must be >= 0`);
+    if (y !== undefined && (y < -DETAIL_TOL || y > height + DETAIL_TOL)) issue(path, `y=${y} exceeds specs.height ${height} or is below 0`);
+  };
+
+  const ends: ['front' | 'rear', EndSilhouette | undefined][] = [
+    ['front', detail.silhouette?.front],
+    ['rear', detail.silhouette?.rear],
+  ];
+  for (const [end, sil] of ends) {
+    if (!sil) continue;
+    const base = ['detail', 'silhouette', end];
+    const endLen = t.sections[end === 'front' ? 0 : last].length;
+    if (sil.start > endLen + 1e-9) issue([...base, 'start'], `start ${sil.start} exceeds the end section length ${endLen}`);
+
+    const lists: [string, Vec2[]][] = [['sideTop', sil.sideTop], ['sideBottom', sil.sideBottom]];
+    for (const [name, pts] of lists) {
+      if (!ascending(pts.map((p) => p[0]))) issue([...base, name], `${name} d values must be ascending`);
+      pts.forEach(([d, y], k) => checkPoint([...base, name, k], endLen, d, y, undefined));
+    }
+    sil.plan.forEach((pl, k) => {
+      if (!ascending(pl.half.map((p) => p[0]))) issue([...base, 'plan', k], 'plan d values must be ascending');
+      checkPoint([...base, 'plan', k, 'y'], endLen, undefined, pl.y, undefined);
+      pl.half.forEach(([d, hw], m) => checkPoint([...base, 'plan', k, 'half', m], endLen, d, undefined, hw));
+    });
+    sil.endOutline.forEach(([zz, y], k) => checkPoint([...base, 'endOutline', k], endLen, undefined, y, zz));
+    if (!ascending(sil.sections.map((x) => x.d))) issue([...base, 'sections'], 'section d values must be ascending');
+    sil.sections.forEach((x, k) => {
+      if (x.d <= 0 || x.d >= sil.start) issue([...base, 'sections', k], `section d=${x.d} must be between 0 and start ${sil.start}`);
+      x.outline.forEach(([zz, y], m) => checkPoint([...base, 'sections', k, 'outline', m], endLen, undefined, y, zz));
+    });
+
+    // the silhouette must meet the cross-section at start
+    const ys = t.crossSection.map((p) => p[1]);
+    const top = sil.sideTop[sil.sideTop.length - 1];
+    const bottom = sil.sideBottom[sil.sideBottom.length - 1];
+    if (top && Math.abs(top[1] - Math.max(...ys)) > DETAIL_TOL) {
+      issue([...base, 'sideTop'], `sideTop ends at y=${top[1]}, which does not meet the cross-section roof ${Math.max(...ys)}`);
+    }
+    if (bottom && Math.abs(bottom[1] - Math.min(...ys)) > DETAIL_TOL) {
+      issue([...base, 'sideBottom'], `sideBottom ends at y=${bottom[1]}, which does not meet the cross-section bottom ${Math.min(...ys)}`);
+    }
+    sil.plan.forEach((pl, k) => {
+      const end = pl.half[pl.half.length - 1];
+      const hw = halfWidthAt(t.crossSection, pl.y);
+      if (!end) return;
+      if (hw === undefined) issue([...base, 'plan', k], `plan height y=${pl.y} is outside the cross-section`);
+      else if (Math.abs(end[1] - hw) > DETAIL_TOL) {
+        issue([...base, 'plan', k], `plan half-width ${end[1]} at y=${pl.y} does not meet the cross-section half-width ${hw}`);
+      }
+    });
+  }
+
+  const partIds = new Set<string>();
+  detail.parts.forEach((p, k) => {
+    const base = ['detail', 'parts', k];
+    if (partIds.has(p.id)) issue([...base, 'id'], `duplicate part id '${p.id}'`);
+    partIds.add(p.id);
+    const endLen = t.sections[p.end === 'front' ? 0 : last].length;
+    if (p.kind === 'bumper') {
+      p.profile.pts.forEach(([d, y], m) => checkPoint([...base, 'profile', 'pts', m], endLen, d, y, undefined));
+      p.profile.sharp.forEach((v, m) => {
+        if (v >= p.profile.pts.length) issue([...base, 'profile', 'sharp', m], `sharp index ${v} is outside the profile`);
+      });
+      p.path.forEach(([d, zz], m) => checkPoint([...base, 'path', m], endLen, d, undefined, zz));
+    } else {
+      p.curves.forEach((c, m) => c.pts.forEach(([d, y, zz], n) => checkPoint([...base, 'curves', m, 'pts', n], endLen, d, y, zz)));
+    }
+  });
+}
 
 export interface ValidationIssue {
   path: string;
