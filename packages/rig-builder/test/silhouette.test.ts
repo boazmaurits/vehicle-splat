@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { gvb15g, validateType, type EndSilhouette, type Vec2, type VehicleType } from '@vs/vehicle-type';
 import { buildHash } from './buildHash';
 import { buildBody } from '../src/body';
+import { buildRig } from '../src/buildRig';
 import { resampleOutline, silhouetteRing } from '../src/silhouette';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/gvb15g-build-hash.json', import.meta.url), 'utf8')) as { gvb15g: string };
@@ -150,26 +151,72 @@ describe('silhouette end shell', () => {
     expect(Math.abs(widthNear(front, f.max.x) - 0.9)).toBeLessThanOrEqual(1e-3);
   });
 
-  it('floor stays inside the silhouette', () => {
+  it('floor stays inside the silhouette with the middle margin, continuous at start', () => {
     const s = silhouette();
     const type = withSilhouette(s);
     const last = type.sections.length - 1;
+    const n = ringN(s);
+    const ringHw = (d: number) => halfWidthAt(silhouetteRing(cs, s, d, n), floorHeight);
+    const middleHw = gvb15g.specs.width / 2 - 0.3;
+    const margin0 = ringHw(START) - middleHw;
     for (const [i, sign] of [[0, 1], [last, -1]] as const) {
-      const b = buildBody(type, i);
-      const floor = b.getObjectByName(`floor_${i}`) as THREE.Mesh;
+      const floor = buildBody(type, i).getObjectByName(`floor_${i}`) as THREE.Mesh;
       const p = floor.geometry.getAttribute('position');
       const L = type.sections[i].length;
-      let checked = 0;
+      // top-face outline as (d, half-width), one half-width per d
+      const byD = new Map<number, number>();
       for (let k = 0; k < p.count; k++) {
-        if (Math.abs(p.getY(k) - floorHeight) > 1e-6) continue; // top face only
+        if (Math.abs(p.getY(k) - floorHeight) > 1e-6) continue;
         const d = L / 2 - sign * p.getX(k);
-        // inside the end region; at d = start the ring is the cross-section, which the middle floor already uses
-        if (d >= START - 1e-6) continue;
-        const ring = silhouetteRing(cs, s, d, ringN(s));
-        expect(Math.abs(p.getZ(k))).toBeLessThanOrEqual(halfWidthAt(ring, floorHeight) - 0.29);
+        byD.set(d, Math.max(byD.get(d) ?? 0, Math.abs(p.getZ(k))));
+      }
+      const outline = [...byD].sort((a, b) => a[0] - b[0]);
+      // (a) at every end ring
+      let checked = 0;
+      for (const [d, w] of outline) {
+        if (d > START + 1e-6) continue;
+        expect(w).toBeLessThanOrEqual(ringHw(d) - margin0 + 1e-6);
         checked++;
       }
-      expect(checked).toBeGreaterThan(2 * 20);
+      expect(checked).toBeGreaterThan(40);
+      // (b) no step at start
+      const hwAt = (d: number) => {
+        const k = outline.findIndex(([od]) => od >= d);
+        const [d0, w0] = outline[k - 1], [d1, w1] = outline[k];
+        return w0 + ((w1 - w0) * (d - d0)) / (d1 - d0);
+      };
+      expect(Math.abs(hwAt(START - 1e-6) - hwAt(START + 1e-6))).toBeLessThanOrEqual(1e-6);
+      for (let k = 0; k < p.count; k++) {
+        const d = L / 2 - sign * p.getX(k);
+        if (Math.abs(p.getY(k) - floorHeight) < 1e-6 && Math.abs(d - START) < 1e-6) expect(Math.abs(Math.abs(p.getZ(k)) - middleHw)).toBeLessThanOrEqual(1e-6);
+      }
+    }
+  });
+
+  it('interior walls stop at the end-region start', () => {
+    // a start longer than the nose (2.2), stretched in d
+    const base = silhouette();
+    const start = 2.5;
+    const k = start / START;
+    const stretch = (c: Vec2[]): Vec2[] => c.map(([d, v]) => [d * k, v]);
+    const s: EndSilhouette = { ...base, start, sideTop: stretch(base.sideTop), sideBottom: stretch(base.sideBottom), plan: base.plan.map((pl) => ({ ...pl, half: stretch(pl.half) })) };
+    const type = withSilhouette(s);
+    expect(validateType(type).ok).toBe(true);
+    const root = buildRig(type);
+    const last = type.sections.length - 1;
+    for (const [i, sign] of [[0, 1], [last, -1]] as const) {
+      const body = root.getObjectByName(`body_${i}`)!;
+      const L = type.sections[i].length;
+      root.updateMatrixWorld(true);
+      let walls = 0;
+      body.traverse((o) => {
+        if (!(o instanceof THREE.Mesh) || !o.name.startsWith(`interior_${i}_wall_`)) return;
+        walls++;
+        const box = new THREE.Box3().setFromObject(o);
+        const xs = [box.min.x, box.max.x].map((x) => x - body.position.x);
+        for (const x of xs) expect(L / 2 - sign * x).toBeGreaterThanOrEqual(start - 1e-6);
+      });
+      expect(walls).toBeGreaterThan(0);
     }
   });
 });

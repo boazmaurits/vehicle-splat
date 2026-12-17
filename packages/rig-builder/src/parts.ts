@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { DoorDef, PlaneDef, VehicleType } from '@vs/vehicle-type';
+import { endRegionStart, type DoorDef, type PlaneDef, type VehicleType } from '@vs/vehicle-type';
 
 const LEAF_THICKNESS = 0.04;
 const LIGHT_OFFSET = 0.005;
@@ -89,12 +89,12 @@ function buildInterior(type: VehicleType, i: number): THREE.Group {
   const group = new THREE.Group();
   group.name = `interior_${i}`;
 
-  // Keep walls out of a tapered nose so they never poke through the shell.
+  // Keep walls out of the end region (silhouette or tapered nose) so they never poke through the shell.
   const half = section.length / 2 - WALL_INSET;
-  const noseLen = section.nose ? section.nose.length : 0;
+  const regionLen = endRegionStart(type, i);
   const atFront = i === 0;
   let x0 = -half, x1 = half;
-  if (section.nose) { if (atFront) x1 -= noseLen; else x0 += noseLen; }
+  if (regionLen !== undefined) { if (atFront) x1 -= regionLen; else x0 += regionLen; }
   const zWall = width / 2 - WALL_INSET - WALL_THICKNESS / 2;
 
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xd8d8d0, roughness: 0.9 });

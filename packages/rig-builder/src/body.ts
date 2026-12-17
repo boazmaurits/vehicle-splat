@@ -57,27 +57,27 @@ function floorGeometry(
 }
 
 /**
- * Floor edge (x, half-width) over a silhouette end region, from d = start to the extreme: at each ring station the
- * ring's half-width at floorHeight minus FLOOR_SIDE_INSET (at most `hw`). The floor steps in at d = start, where the
- * full-width floor of the loft meets the narrower end rule, and it ends early where the ring no longer leaves room.
+ * Floor edge (x, half-width) over a silhouette end region, from d = start to the extreme: at each ring station
+ * min(hw, ringHw(d) - margin0), where ringHw is the ring's half-width at floorHeight and margin0 = ringHw(start) - hw
+ * is the margin the middle floor has at start, so the floor is continuous there. It ends early where the ring no
+ * longer leaves room.
  */
 function silhouetteFloorEdge(type: VehicleType, i: number, end: 'front' | 'rear', sil: EndSilhouette, hw: number): [number, number][] {
   const { crossSection, specs } = type;
   const start = Math.min(sil.start, type.sections[i].length);
   const n = ringSize(crossSection, sil);
+  const ringHw = (d: number) => halfWidthAt(silhouetteRing(crossSection, sil, d, n), specs.floorHeight);
+  const margin0 = (ringHw(start) ?? hw) - hw;
   const ds = endStations(start).filter((d) => d > FLOOR_END_INSET + 1e-9);
   ds.unshift(FLOOR_END_INSET);
-  const edge: [number, number][] = [[toBodyX(type, i, end, start), hw]];
+  const edge: [number, number][] = [];
   for (let k = ds.length - 1; k >= 0; k--) {
-    const ringHw = halfWidthAt(silhouetteRing(crossSection, sil, ds[k], n), specs.floorHeight) ?? 0;
-    const w = Math.min(hw, ringHw - FLOOR_SIDE_INSET);
+    const r = ringHw(ds[k]);
+    const w = r === undefined ? 0 : Math.min(hw, r - margin0);
     if (w <= 0) break;
-    const x = toBodyX(type, i, end, ds[k]);
-    const prev = edge[edge.length - 1];
-    if (Math.abs(prev[0] - x) < 1e-9 && Math.abs(prev[1] - w) < 1e-9) continue;
-    edge.push([x, w]);
+    edge.push([toBodyX(type, i, end, ds[k]), w]);
   }
-  return edge;
+  return edge.length > 0 ? edge : [[toBodyX(type, i, end, start), hw]];
 }
 
 /** Group `body_{i}` (shell_{i} + floor_{i}) positioned at its section offset; origin on the centreline at top of rail. */
