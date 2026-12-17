@@ -291,7 +291,7 @@ export function addDetailParts(type: VehicleType, i: number, body: THREE.Group):
 - Produces:
 
 ```ts
-export type Vec3 = [number, number, number];
+// Vec3 is imported from @vs/vehicle-type
 export interface ImageCamera {
   kind: 'ortho' | 'persp';
   image: ImageRef;
@@ -439,7 +439,7 @@ export function detailReducer(d: DetailDraft, a: DetailAction): DetailDraft;  //
 ```ts
 export function photoCameras(d: TypeDraft, type: VehicleType): Map<string, SolveResult>;  // by image key; plan2 photos via sideCamera/endCamera
 /** Curve ids each stage expects (the UI lists them; missing required ones block freezing). */
-export const STAGE_CURVES: Record<'silhouette' | 'bumper' | 'frontPanel', { id: string; label: string; constraint: Constraint | 'surface'; required: boolean; closed?: boolean; repeat?: boolean }[]>;
+export const STAGE_CURVES: Record<'silhouette' | 'bumper' | 'frontPanel', { id: string; label: string; constraint: Constraint; required: boolean; closed?: boolean; repeat?: boolean }[]>;
 export type StageSolve<T> = { ok: true; value: T; unresolved: string[] } | { ok: false; errors: string[] };
 export function solveSilhouette(d: TypeDraft, type: VehicleType): StageSolve<DetailSilhouette>;
 export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPartDef>;   // snapped to the frozen silhouette
@@ -531,7 +531,7 @@ export function simplify(pts: Px[], tolPx: number): Px[];                       
 export function contourSection(contour: Px[], a: Px, b: Px, longArc: boolean): Px[]; // arc between nearest vertices to a and b
 // useSegmenter.ts
 export type SegmenterState = { status: 'idle' | 'loading' | 'ready' | 'error'; progress?: number; error?: string };
-export function useSegmenter(): { state: SegmenterState; suggest(image: Blob, click: Px): Promise<Px[] | null> };  // null on any failure
+export function useSegmenter(opts?: { createWorker?: () => Worker }): { state: SegmenterState; suggest(image: Blob, click: Px): Promise<Px[] | null> };  // null on any failure
 ```
 
 - The worker loads `Xenova/slimsam-77-uniform` through `@huggingface/transformers` (`SamModel`, `AutoProcessor`), with `env.backends.onnx.wasm.numThreads = 1`.
@@ -572,6 +572,7 @@ export function useSegmenter(): { state: SegmenterState; suggest(image: Blob, cl
   - after at least 6 points the skeleton overlay is drawn, but only when `solvePinhole` is `ok`;
   - per-point errors are listed;
   - errors show in plain words: "Place at least 6 points", "Points lie on one line", "Point X does not fit (N px)".
+- **Saving:** reuse the plan 2 Check step's save controls (Download type, Save in browser, Export draft) on the derived type; the Preview picker shows saved types as before.
 - **Storage:** `exportDraftFile` and `importDraftFile` include `detail.photos[].image` keys. An import with missing detail images is rejected atomically, as in plan 2.
 
 - [ ] **Step 1: Write the failing tests:**
