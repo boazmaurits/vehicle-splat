@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { EndSilhouette, NoseDef, Vec2 } from '@vs/vehicle-type';
-import { arcParams, END_RINGS_PER_METRE, ringSize, sampleOutline, silhouetteRingAt } from './silhouette';
+import { sampleOutline, silhouetteRingAt, silhouetteRingParams, silhouetteStations } from './silhouette';
 
 const EPS = 1e-9;
 const MERGE = 1e-6;
@@ -62,8 +62,9 @@ export function sampleNose(def: NoseDef, t: number): { widthScale: number; heigh
  * cross-section gets vertices at their y edges, and wall quads inside a rectangle are not emitted. The shell stays
  * closed everywhere else.
  * `ends` (end-local silhouettes) replace the nose at their end: over the last `start` metres the rings follow
- * `silhouetteRingAt` at END_RINGS_PER_METRE, and the end cap is fanned at the d = 0 ring. All rings then share one
- * point count: the cross-section's vertices plus the silhouette's evenly spaced arc-length samples.
+ * `silhouetteRingAt` at `silhouetteStations` (END_RINGS_PER_METRE plus every traced depth), and the end cap is fanned
+ * at the d = 0 ring. All rings then share one point count, `loftRingParams`: every vertex of the cross-section, end
+ * outlines and sections, plus evenly spaced arc-length samples.
  */
 export function loftSection(
   crossSection: Vec2[],
@@ -77,7 +78,7 @@ export function loftSection(
   const refined = refineCrossSection(crossSection, apertures.flatMap((a) => [a.y0, a.y1]));
   const sils = ends && [ends.front, ends.rear].some(Boolean) ? ends : undefined;
   // With silhouette ends, the half ring is sampled at shared arc-length parameters so every ring has the same count.
-  const us = sils ? ringParams(refined, Math.max(...[sils.front, sils.rear].map((s) => (s ? ringSize(crossSection, s) : 0)))) : [];
+  const us = sils ? loftRingParams(crossSection, apertures, sils) : [];
   const cs = sils ? sampleOutline(refined, us) : refined;
   // Closed ring: right half bottom->roof, then mirrored left half roof->bottom (skipping points on the centreline).
   const ring: Vec2[] = [...cs];
@@ -104,16 +105,17 @@ export function loftSection(
     const frontLen = sils.front ? Math.min(sils.front.start, length) : nose?.atFront ? noseLen : 0;
     const rearLen = sils.rear ? Math.min(sils.rear.start, length) : nose && !nose.atFront ? noseLen : 0;
     const noseRings = ringsPerMetre * 2;
+    // a silhouette end region gets its own stations (grid plus traced depths); the boundary rings repeat and merge below
+    if (sils.rear && rearLen > EPS) xs.push(...silhouetteStations(sils.rear, rearLen).map((d) => -half + d));
+    if (sils.front && frontLen > EPS) xs.push(...silhouetteStations(sils.front, frontLen).map((d) => half - d));
     const parts: [number, number, number][] = [
-      [-half, -half + rearLen, sils.rear ? END_RINGS_PER_METRE : noseRings],
+      [-half, -half + rearLen, sils.rear ? 0 : noseRings],
       [-half + rearLen, half - frontLen, ringsPerMetre],
-      [half - frontLen, half, sils.front ? END_RINGS_PER_METRE : noseRings],
+      [half - frontLen, half, sils.front ? 0 : noseRings],
     ];
     for (const [a, b, r] of parts) {
-      if (b - a < EPS) continue;
-      const before = xs.length;
+      if (b - a < EPS || r === 0) continue;
       span(a, b, r);
-      if (before > 0) xs.splice(before, 1); // drop duplicate boundary ring
     }
   } else if (!nose) {
     span(-half, half, ringsPerMetre);
@@ -215,11 +217,10 @@ export function loftSection(
 }
 
 /**
- * Shared half-ring parameters: the cross-section's own vertices (so loft rings keep its exact shape) plus n evenly
- * spaced arc-length samples, skipping samples closer than 1e-4 to a vertex.
+ * The shared half-ring parameters of a loft with silhouette `ends` (`silhouetteRingParams` of the aperture-refined
+ * cross-section); the floor edge samples its rings at the same parameters.
  */
-function ringParams(cs: Vec2[], n: number): number[] {
-  const own = arcParams(cs);
-  const extra = Array.from({ length: n }, (_, k) => k / (n - 1)).filter((u) => own.every((v) => Math.abs(u - v) > 1e-4));
-  return [...own, ...extra].sort((a, b) => a - b);
+export function loftRingParams(crossSection: Vec2[], apertures: Aperture[], ends: { front?: EndSilhouette; rear?: EndSilhouette }): number[] {
+  const refined = refineCrossSection(crossSection, apertures.flatMap((a) => [a.y0, a.y1]));
+  return silhouetteRingParams(crossSection, refined, [ends.front, ends.rear].filter((s): s is EndSilhouette => !!s));
 }

@@ -1,22 +1,47 @@
 import * as THREE from 'three';
 import type { Vec3 } from '@vs/vehicle-type';
+import { cornerIndices } from './corners';
 
 const KNOT_EPS = 1e-9;
 
-/** Arc-length resampling of a polyline to n points (end points kept). */
-function resample(pts: Vec3[], n: number): THREE.Vector3[] {
-  const v = pts.map((p) => new THREE.Vector3(...p));
+/** Column parameters closer than this merge. */
+const PARAM_MERGE = 1e-6;
+/** An evenly spaced column this close to a vertex parameter is dropped. */
+const SAMPLE_GAP = 1e-3;
+
+/** Normalised arc-length parameter (0..1) of every vertex of a polyline. */
+function vertexParams(pts: Vec3[]): number[] {
   const cum = [0];
-  for (let k = 1; k < v.length; k++) cum.push(cum[k - 1] + v[k].distanceTo(v[k - 1]));
+  for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(...pts[k].map((v, i) => v - pts[k - 1][i])));
   const total = cum[cum.length - 1];
-  return Array.from({ length: n }, (_, i) => {
+  return cum.map((c, k) => (total > 0 ? c / total : k / Math.max(1, pts.length - 1)));
+}
+
+/**
+ * The shared column parameters: every curve's own vertex parameters (closer than 1e-6 merged), so each curve keeps its
+ * traced vertices (`cornerIndices`: a vertex within CORNER_TOL of the line through its neighbours is on the grid anyway), plus `across` evenly spaced parameters, skipping those within 1e-3 of a vertex parameter.
+ */
+function columnParams(curves: { pts: Vec3[] }[], across: number): number[] {
+  const merge = (vs: number[]) => vs.sort((a, b) => a - b).filter((u, k, a) => k === 0 || u - a[k - 1] >= PARAM_MERGE);
+  const own = merge(curves.flatMap((c) => {
+    const ps = vertexParams(c.pts);
+    return cornerIndices(c.pts).map((k) => ps[k]);
+  }));
+  const even = Array.from({ length: across }, (_, k) => k / (across - 1)).filter((u) => own.every((v) => Math.abs(u - v) > SAMPLE_GAP));
+  return merge([...own, ...even]);
+}
+
+/** The polyline at the given normalised arc-length parameters (ascending; end points kept exactly). */
+function sampleAt(pts: Vec3[], us: number[]): THREE.Vector3[] {
+  const v = pts.map((p) => new THREE.Vector3(...p));
+  const ps = vertexParams(pts);
+  let k = 1;
+  return us.map((u, i) => {
     if (i === 0) return v[0].clone();
-    if (i === n - 1) return v[v.length - 1].clone();
-    const s = (total * i) / (n - 1);
-    let k = 1;
-    while (k < v.length - 1 && cum[k] < s) k++;
-    const span = cum[k] - cum[k - 1];
-    return v[k - 1].clone().lerp(v[k], span > 0 ? (s - cum[k - 1]) / span : 0);
+    if (i === us.length - 1) return v[v.length - 1].clone();
+    while (k < v.length - 1 && ps[k] < u) k++;
+    const span = ps[k] - ps[k - 1];
+    return v[k - 1].clone().lerp(v[k], span > 0 ? Math.min(1, Math.max(0, (u - ps[k - 1]) / span)) : 1);
   });
 }
 
@@ -36,7 +61,8 @@ function catmullRom(p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, p3:
  * A thick surface through (d, y, z) curves ordered bottom -> top, each running from z = 0 outward, mirrored to z < 0.
  * Output axes: x = d, y = y, z = z (end-local). Non-indexed, with split normals along sharp curves.
  *
- * Each curve is resampled to `across` points by arc length. Between consecutive curves `between` rows are added per
+ * Every curve is sampled at the same columns (`columnParams`): the union of all curves' own vertex parameters (normalised
+ * arc length) and `across` evenly spaced ones, so each traced vertex is a grid vertex. Between consecutive curves `between` rows are added per
  * column by centripetal Catmull–Rom across the curves. A sharp curve ends the spline on both sides (runs are
  * splined independently, a 2-curve run is linear), so it is a crease. The outer surface faces −d (out of the vehicle);
  * the back face is offset by `thickness` along the inward (+d side) surface normal, and the boundary — bottom curve,
@@ -51,7 +77,8 @@ export function patchGeometry(
   if (curves.length < 2) throw new Error(`patchGeometry: needs at least 2 curves (has ${curves.length})`);
   const across = samples.across ?? 24;
   const between = samples.between ?? 4;
-  const rs = curves.map((c) => resample(c.pts, across));
+  const us = columnParams(curves, across);
+  const rs = curves.map((c) => sampleAt(c.pts, us));
   const nc = curves.length;
 
   // Rows on the right half (column 0 at z = 0), and which rows are creases.

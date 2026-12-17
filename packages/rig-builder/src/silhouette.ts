@@ -1,4 +1,5 @@
 import type { EndSilhouette, Vec2 } from '@vs/vehicle-type';
+import { cornerIndices } from './corners';
 
 /** Ring stations per metre over a silhouette end region. */
 export const END_RINGS_PER_METRE = 20;
@@ -47,6 +48,49 @@ export function ringSize(crossSection: Vec2[], sil: EndSilhouette): number {
 export function endStations(start: number): number[] {
   const n = Math.max(1, Math.ceil(start * END_RINGS_PER_METRE - 1e-9));
   return Array.from({ length: n + 1 }, (_, k) => (start * k) / n);
+}
+
+/** Ring parameters (or stations) closer than this are one. */
+const MERGE = 1e-6;
+/** An evenly spaced ring parameter this close to a vertex parameter is skipped. */
+const SAMPLE_GAP = 1e-4;
+/** A grid station this close (m) to a traced depth, or a traced depth this close to 0 or start, is skipped. */
+const STATION_GAP = 1e-3;
+
+/** Ascending, with values closer than MERGE to the one before dropped. */
+const merged = (vs: number[]): number[] => vs.sort((a, b) => a - b).filter((v, k, a) => k === 0 || v - a[k - 1] >= MERGE);
+
+/**
+ * Shared half-ring parameters of a shell with silhouette ends: every vertex parameter of the cross-section (`refined`,
+ * the aperture-refined outline the loft uses, whose door-edge vertices are collinear) and the corner vertex parameters
+ * of every end outline and intermediate section, so each ring keeps the exact vertices of its keys (`cornerIndices`: a
+ * traced vertex within CORNER_TOL of the line through its neighbours is on the ring anyway); plus n evenly spaced
+ * parameters (n the largest `ringSize`), skipping those within 1e-4 of a vertex parameter. Vertex parameters closer than
+ * 1e-6 merge.
+ */
+export function silhouetteRingParams(crossSection: Vec2[], refined: Vec2[], sils: EndSilhouette[]): number[] {
+  const corners = (o: Vec2[]) => {
+    const ps = arcParams(o);
+    return cornerIndices(o).map((k) => ps[k]);
+  };
+  // every cross-section vertex stays: the aperture refinement puts door edges on collinear vertices
+  const own = merged([...arcParams(refined), ...sils.flatMap((s) => [s.endOutline, ...s.sections.map((x) => x.outline)]).flatMap(corners)]);
+  const n = Math.max(...sils.map((s) => ringSize(crossSection, s)));
+  return merged([...own, ...uniform(n).filter((u) => own.every((v) => Math.abs(u - v) > SAMPLE_GAP))]);
+}
+
+/**
+ * d of the ring stations over a silhouette end region of length `start`: the END_RINGS_PER_METRE grid plus every traced
+ * depth inside the region (each intermediate section, and every corner vertex of the side and plan curves), so the shell
+ * passes through them; a grid station within 1 mm of a traced depth is dropped (0 and start always stay).
+ */
+export function silhouetteStations(sil: EndSilhouette, start: number): number[] {
+  const traced = merged([
+    ...sil.sections.map((x) => x.d),
+    ...[sil.sideTop, sil.sideBottom, ...sil.plan.map((p) => p.half)].flatMap((c) => cornerIndices(c).map((k) => c[k][0])),
+  ].filter((d) => d > STATION_GAP && d < start - STATION_GAP));
+  const grid = endStations(start).filter((d, k, a) => k === 0 || k === a.length - 1 || traced.every((t) => Math.abs(t - d) > STATION_GAP));
+  return merged([...grid, ...traced]);
 }
 
 /** Piecewise-linear (d, v) curve at d, held constant outside its range. */

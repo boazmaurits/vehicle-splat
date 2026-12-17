@@ -154,19 +154,29 @@ const bowed = (sharpMiddle: boolean) =>
     sharp: i === 1 && sharpMiddle,
   }));
 
-/** Arc-length resampling of a polyline to n points (test-side reference). */
-function resample(pts: Vec3[], n: number): THREE.Vector3[] {
+/** Normalised arc-length parameter of every vertex of a polyline (test-side reference). */
+function vertexParams(pts: Vec3[]): number[] {
   const v = pts.map((p) => new THREE.Vector3(...p));
   const cum = [0];
   for (let k = 1; k < v.length; k++) cum.push(cum[k - 1] + v[k].distanceTo(v[k - 1]));
-  const total = cum[cum.length - 1];
-  return Array.from({ length: n }, (_, i) => {
-    const s = (total * i) / (n - 1);
-    let k = 1;
-    while (k < v.length - 1 && cum[k] < s) k++;
-    const f = (s - cum[k - 1]) / (cum[k] - cum[k - 1]);
-    return v[k - 1].clone().lerp(v[k], f);
-  });
+  return cum.map((c) => c / cum[cum.length - 1]);
+}
+/** The polyline at normalised arc-length u (test-side reference). */
+function pointAt(pts: Vec3[], u: number): THREE.Vector3 {
+  const v = pts.map((p) => new THREE.Vector3(...p));
+  const ps = vertexParams(pts);
+  let k = 1;
+  while (k < v.length - 1 && ps[k] < u) k++;
+  return v[k - 1].clone().lerp(v[k], (u - ps[k - 1]) / (ps[k] - ps[k - 1]));
+}
+/**
+ * The patch columns (test-side reference): every curve's own vertex parameters (merged closer than 1e-6) plus n uniform
+ * parameters, a uniform one dropped within 1e-3 of a vertex parameter.
+ */
+function columnParams(curves: { pts: Vec3[] }[], n: number): number[] {
+  const own = curves.flatMap((c) => vertexParams(c.pts)).sort((a, b) => a - b).filter((u, k, a) => k === 0 || u - a[k - 1] >= 1e-6);
+  const uniform = Array.from({ length: n }, (_, k) => k / (n - 1)).filter((u) => own.every((v) => Math.abs(u - v) > 1e-3));
+  return [...own, ...uniform].sort((a, b) => a - b);
 }
 
 describe('patchGeometry', () => {
@@ -175,10 +185,27 @@ describe('patchGeometry', () => {
     const g = patchGeometry(curves, 0.02);
     const vs = vertsOf(g);
     for (const c of curves) {
-      for (const q of resample(c.pts, 24)) {
+      for (const q of columnParams(curves, 24).map((u) => pointAt(c.pts, u))) {
         expect(vs.some((v) => v.p.distanceTo(q) < 1e-6), `${q.toArray()}`).toBe(true);
         // and its mirror
         expect(vs.some((v) => v.p.distanceTo(new THREE.Vector3(q.x, q.y, -q.z)) < 1e-6)).toBe(true);
+      }
+    }
+  });
+
+  it('patch keeps every traced vertex of curves with unequal vertex counts', () => {
+    // 3, 6 and 9 vertices at uneven spacing: no vertex of one curve falls on another curve's parameters or the uniform grid
+    const curves = [
+      { pts: [[0.1, 0.5, 0], [0.13, 0.52, 0.37], [0.3, 0.55, 1.0]] as Vec3[], sharp: false },
+      { pts: [[0.05, 1.0, 0], [0.06, 1.01, 0.11], [0.08, 1.0, 0.29], [0.12, 1.03, 0.52], [0.17, 1.02, 0.71], [0.31, 1.0, 1.05]] as Vec3[], sharp: true },
+      { pts: Array.from({ length: 9 }, (_, k): Vec3 => { const z = 1.1 * (k / 8) ** 1.3; return [0.08 + 0.2 * z * z, 1.5 + 0.03 * Math.sin(5 * z), z]; }), sharp: false },
+    ];
+    const vs = vertsOf(patchGeometry(curves, 0.01));
+    for (const c of curves) {
+      for (const p of c.pts) {
+        const q = new THREE.Vector3(...p);
+        expect(Math.min(...vs.map((v) => v.p.distanceTo(q))), `${p}`).toBeLessThan(1e-6);
+        expect(Math.min(...vs.map((v) => v.p.distanceTo(new THREE.Vector3(q.x, q.y, -q.z))))).toBeLessThan(1e-6);
       }
     }
   });

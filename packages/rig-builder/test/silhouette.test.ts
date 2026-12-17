@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { gvb15g, validateType, type EndSilhouette, type Vec2, type VehicleType } from '@vs/vehicle-type';
 import { buildHash } from './buildHash';
-import { buildBody } from '../src/body';
+import { buildBody, shellApertures } from '../src/body';
+import { cornerIndices } from '../src/corners';
+import { loftRingParams } from '../src/loft';
 import { buildRig } from '../src/buildRig';
-import { resampleOutline, silhouetteRing } from '../src/silhouette';
+import { resampleOutline, silhouetteRing, silhouetteRingAt } from '../src/silhouette';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/gvb15g-build-hash.json', import.meta.url), 'utf8')) as { gvb15g: string };
 
@@ -90,6 +92,68 @@ describe('silhouette end shell', () => {
     expectRingsClose(silhouetteRing(cs, s, 1.1, n), resampleOutline(outline, n), 1e-3);
   });
 
+  /** Smallest distance from p to the triangles of an indexed geometry. */
+  const distToMesh = (g: THREE.BufferGeometry, p: THREE.Vector3): number => {
+    const pos = g.getAttribute('position'), idx = g.getIndex()!;
+    const v = (k: number) => new THREE.Vector3().fromBufferAttribute(pos, idx.getX(k));
+    const q = new THREE.Vector3();
+    let best = Infinity;
+    for (let t = 0; t < idx.count; t += 3) {
+      new THREE.Triangle(v(t), v(t + 1), v(t + 2)).closestPointToPoint(p, q);
+      best = Math.min(best, q.distanceTo(p));
+    }
+    return best;
+  };
+  const ys = cs.map((p) => p[1]);
+  /** The cross-section narrowed by `f`, with an outward bump of `b` m on the middle of its longest segment. */
+  const bumped = (f: number, b: number): Vec2[] => {
+    const o = cs.map(([z, y]): Vec2 => [z * f, y]);
+    let k = 1;
+    for (let j = 1; j < o.length; j++) if (Math.hypot(o[j][0] - o[j - 1][0], o[j][1] - o[j - 1][1]) > Math.hypot(o[k][0] - o[k - 1][0], o[k][1] - o[k - 1][1])) k = j;
+    const mid: Vec2 = [(o[k][0] + o[k - 1][0]) / 2 + b, (o[k][1] + o[k - 1][1]) / 2 + 0.013];
+    return [...o.slice(0, k), mid, ...o.slice(k)];
+  };
+  /** A silhouette whose height and width maps are the identity, so the shell must pass through the outlines as given. */
+  const plain = (over: Partial<EndSilhouette>) => silhouette({
+    sideTop: [[0, Math.max(...ys)], [START, Math.max(...ys)]],
+    sideBottom: [[0, Math.min(...ys)], [START, Math.min(...ys)]],
+    plan: [],
+    ...over,
+  });
+
+  it('an end outline vertex between the uniform samples is on the shell (I1)', () => {
+    const outline = bumped(0.8, 0.1);
+    const g = shellOf(withSilhouette(plain({ endOutline: outline })), 0).geometry;
+    const half = gvb15g.sections[0].length / 2;
+    for (const [z, y] of outline) expect(distToMesh(g, new THREE.Vector3(half, y, z)), `(${z}, ${y})`).toBeLessThan(1e-3);
+  });
+
+  it('a section at an off-grid depth is on the shell (I1)', () => {
+    const outline = bumped(0.85, 0.1);
+    const g = shellOf(withSilhouette(plain({ endOutline: cs.map(([z, y]): Vec2 => [z * 0.8, y]), sections: [{ d: 0.37, outline }] })), 0).geometry;
+    const x = gvb15g.sections[0].length / 2 - 0.37;
+    for (const [z, y] of outline) expect(distToMesh(g, new THREE.Vector3(x, y, z)), `(${z}, ${y})`).toBeLessThan(1e-3);
+  });
+
+  it('a side or plan vertex at an off-grid depth is on the shell (I1)', () => {
+    const top = Math.max(...ys);
+    const s = plain({
+      sideTop: [[0, top - 0.3], [0.37, top - 0.08], [START, top]],
+      plan: [{ y: 1.5, half: [[0, 0.9], [0.83, 1.13], [START, 1.2]] }],
+    });
+    const g = shellOf(withSilhouette(s), 0).geometry;
+    const half = gvb15g.sections[0].length / 2;
+    expect(distToMesh(g, new THREE.Vector3(half - 0.37, top - 0.08, 1e-4))).toBeLessThan(1e-3);
+    expect(distToMesh(g, new THREE.Vector3(half - 0.83, 1.5, 1.13))).toBeLessThan(1e-3);
+  });
+
+  it('cornerIndices keeps the corners and drops collinear vertices', () => {
+    const line: Vec2[] = [[0, 0], [0.1, 0.1], [0.2, 0.2], [0.3, 0.3000001], [0.4, 0.2], [0.5, 0.1]];
+    expect(cornerIndices(line)).toEqual([0, 3, 5]);
+    expect(cornerIndices([[0, 0], [1, 1]])).toEqual([0, 1]);
+    expect(cornerIndices([[0, 0, 0], [0.5, 0.5, 0.2], [1, 0, 0]])).toEqual([0, 1, 2]);
+  });
+
   it('shell with silhouette is watertight', () => {
     // no door apertures in section 0: their rims are open edges by design
     const noDoors: VehicleType = { ...gvb15g, sections: gvb15g.sections.map((x, i) => (i === 0 ? { ...x, doors: [] } : x)) };
@@ -155,11 +219,12 @@ describe('silhouette end shell', () => {
     const s = silhouette();
     const type = withSilhouette(s);
     const last = type.sections.length - 1;
-    const n = ringN(s);
-    const ringHw = (d: number) => halfWidthAt(silhouetteRing(cs, s, d, n), floorHeight);
     const middleHw = gvb15g.specs.width / 2 - 0.3;
-    const margin0 = ringHw(START) - middleHw;
     for (const [i, sign] of [[0, 1], [last, -1]] as const) {
+      // the shell's own rings: sampled at its ring parameters
+      const us = loftRingParams(cs, shellApertures(type, i), i === 0 ? { front: s } : { rear: s });
+      const ringHw = (d: number) => halfWidthAt(silhouetteRingAt(cs, s, d, us), floorHeight);
+      const margin0 = ringHw(START) - middleHw;
       const floor = buildBody(type, i).getObjectByName(`floor_${i}`) as THREE.Mesh;
       const p = floor.geometry.getAttribute('position');
       const L = type.sections[i].length;

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { sectionOffsets, type EndSilhouette, type NoseDef, type VehicleType } from '@vs/vehicle-type';
-import { loftSection, sampleNose, type Aperture } from './loft';
+import { loftRingParams, loftSection, sampleNose, type Aperture } from './loft';
 import { endOf, toBodyX } from './endLocal';
-import { endStations, halfWidthAt, ringSize, silhouetteRing } from './silhouette';
+import { halfWidthAt, silhouetteRingAt, silhouetteStations } from './silhouette';
 
 const FLOOR_THICKNESS = 0.05;
 const FLOOR_SIDE_INSET = 0.3; // per side, keeps the floor box inside the (possibly narrowed) shell
@@ -28,6 +28,7 @@ function floorGeometry(
   i: number,
   nose?: { atFront: boolean; def: NoseDef },
   end?: { end: 'front' | 'rear'; sil: EndSilhouette },
+  us: number[] = [],
 ): THREE.BufferGeometry {
   const section = type.sections[i];
   const hw = type.specs.width / 2 - FLOOR_SIDE_INSET;
@@ -37,7 +38,7 @@ function floorGeometry(
   // (x, half-width) along the nose end, from the start of the nose to the extreme.
   const edge: [number, number][] = [];
   if (end) {
-    edge.push(...silhouetteFloorEdge(type, i, end.end, end.sil, hw));
+    edge.push(...silhouetteFloorEdge(type, i, end.end, end.sil, hw, us));
   } else if (nose && noseLen > 0) {
     const x0 = sign * (section.length / 2 - noseLen);
     for (let k = 0; k <= NOSE_STEPS; k++) {
@@ -57,18 +58,17 @@ function floorGeometry(
 }
 
 /**
- * Floor edge (x, half-width) over a silhouette end region, from d = start to the extreme: at each ring station
- * min(hw, ringHw(d) - margin0), where ringHw is the ring's half-width at floorHeight and margin0 = ringHw(start) - hw
+ * Floor edge (x, half-width) over a silhouette end region, from d = start to the extreme: at each shell ring station
+ * (the shell's own rings: `us` are its ring parameters) min(hw, ringHw(d) - margin0), where ringHw is the ring's half-width at floorHeight and margin0 = ringHw(start) - hw
  * is the margin the middle floor has at start, so the floor is continuous there. It ends early where the ring no
  * longer leaves room.
  */
-function silhouetteFloorEdge(type: VehicleType, i: number, end: 'front' | 'rear', sil: EndSilhouette, hw: number): [number, number][] {
+function silhouetteFloorEdge(type: VehicleType, i: number, end: 'front' | 'rear', sil: EndSilhouette, hw: number, us: number[]): [number, number][] {
   const { crossSection, specs } = type;
   const start = Math.min(sil.start, type.sections[i].length);
-  const n = ringSize(crossSection, sil);
-  const ringHw = (d: number) => halfWidthAt(silhouetteRing(crossSection, sil, d, n), specs.floorHeight);
+  const ringHw = (d: number) => halfWidthAt(silhouetteRingAt(crossSection, sil, d, us), specs.floorHeight);
   const margin0 = (ringHw(start) ?? hw) - hw;
-  const ds = endStations(start).filter((d) => d > FLOOR_END_INSET + 1e-9);
+  const ds = silhouetteStations(sil, start).filter((d) => d > FLOOR_END_INSET + 1e-9);
   ds.unshift(FLOOR_END_INSET);
   const edge: [number, number][] = [];
   for (let k = ds.length - 1; k >= 0; k--) {
@@ -94,10 +94,11 @@ export function buildBody(type: VehicleType, i: number): THREE.Group {
   group.name = `body_${i}`;
   group.position.set(sectionOffsets(type)[i], 0, 0);
 
-  const shell = new THREE.Mesh(loftSection(type.crossSection, section.length, nose, 4, floorHeight, shellApertures(type, i), ends), shellMaterial());
+  const apertures = shellApertures(type, i);
+  const shell = new THREE.Mesh(loftSection(type.crossSection, section.length, nose, 4, floorHeight, apertures, ends), shellMaterial());
   shell.name = `shell_${i}`;
 
-  const floor = new THREE.Mesh(floorGeometry(type, i, nose, end), floorMaterial());
+  const floor = new THREE.Mesh(floorGeometry(type, i, nose, end, ends ? loftRingParams(type.crossSection, apertures, ends) : []), floorMaterial());
   floor.name = `floor_${i}`;
 
   group.add(shell, floor);

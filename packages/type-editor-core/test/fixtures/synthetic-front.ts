@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildBody, silhouetteRing } from '@vs/rig-builder';
+import { arcParams, buildBody, silhouetteRing, silhouetteRingAt } from '@vs/rig-builder';
 import {
   gvb15g,
   type DetailSilhouette,
@@ -28,7 +28,7 @@ const START = T.sections[0].nose!.length;
 
 /**
  * The builder maps the ring at depth d onto [sideBottom(d), sideTop(d)] and scales it to the plan half widths, so the
- * outline keys are pre-normalised with it (`silhouetteRing`): the built shell then passes through the traced outlines.
+ * outline keys are pre-normalised with it: the built shell then passes through the traced outlines.
  */
 const RAW_SIL: EndSilhouette = {
   start: START,
@@ -42,10 +42,26 @@ const RAW_SIL: EndSilhouette = {
   sections: [{ d: 0.8, outline: T.crossSection.map(([z, y]): Vec2 => [z * 0.9, y]) }],
 };
 const RING_N = 48;
+/**
+ * The key outline at depth d (the end outline at 0, else the section), `silhouetteRing` of the raw silhouette iterated
+ * to the builder's fixed point. One pass is not enough: the plan scale is applied per vertex, so on a segment that
+ * spans a plan height the scaled outline's half-width there is off by up to ~1 mm, and the builder would scale it again.
+ */
+function normalised(d: number): Vec2[] {
+  const key = (o: Vec2[]): EndSilhouette => (d === 0 ? { ...RAW_SIL, endOutline: o } : { ...RAW_SIL, sections: [{ d, outline: o }] });
+  let o = silhouetteRing(T.crossSection, RAW_SIL, d, RING_N);
+  for (let k = 0; k < 200; k++) {
+    const next = silhouetteRingAt(T.crossSection, key(o), d, arcParams(o));
+    const moved = Math.max(...next.map((p, j) => Math.hypot(p[0] - o[j][0], p[1] - o[j][1])));
+    o = next;
+    if (moved < 1e-12) break;
+  }
+  return o;
+}
 export const TRUTH_SIL: EndSilhouette = {
   ...RAW_SIL,
-  endOutline: silhouetteRing(T.crossSection, RAW_SIL, 0, RING_N),
-  sections: [{ d: 0.8, outline: silhouetteRing(T.crossSection, RAW_SIL, 0.8, RING_N) }],
+  endOutline: normalised(0),
+  sections: [{ d: 0.8, outline: normalised(0.8) }],
 };
 export const PLAN_Y = TRUTH_SIL.plan.map((p) => p.y);
 

@@ -55,10 +55,8 @@ describe('detail check metrics', () => {
     const r = checkStage('silhouette', d, type, root);
     expect(r.rows.length).toBeGreaterThan(100);
     for (const row of r.rows) {
-      // The end outline and sections are meshed as rings of 2 x 48 arc-length samples, which cut the corners of the
-      // dense traced polyline (measured: endOutline 4.8 mm, section 4.1 mm); the side and plan curves are on the mesh.
-      const outline = /^(endOutline|section@)/.test(row.curveId);
-      expect(row.distM, `${row.curveId}#${row.pointIndex}`).toBeLessThan(outline ? 0.006 : 1e-3);
+      // the rings keep every outline vertex and stand at every traced depth, so every traced point is on the mesh
+      expect(row.distM, `${row.curveId}#${row.pointIndex}`).toBeLessThan(1e-3);
       for (const e of row.errPx) expect(e.px).toBeLessThan(3);
     }
     expect(r.maxM).toBe(Math.max(...r.rows.map((x) => x.distM)));
@@ -88,15 +86,11 @@ describe('detail check metrics', () => {
     const { d, type, root } = setup();
     const r = checkStage('frontPanel', d, type, root);
     for (const row of r.rows) {
-      // The hood is a sweep and lies on its mesh. The panel patch resamples each curve to 24 points by arc length, which
-      // drops the traced vertices: the defining points of curve@0/1/2 sit up to 3.5/6.4/5.8 mm off the patch, which is
-      // exactly what resampling the fixture polylines to 24 points predicts (independently computed).
-      const tol = row.curveId.startsWith('curve@') ? 0.007 : 1e-3;
-      expect(row.distM, `${row.curveId}#${row.pointIndex}`).toBeLessThan(tol);
+      // the hood is a sweep and the patch keeps every traced vertex, so every traced point is on the mesh
+      expect(row.distM, `${row.curveId}#${row.pointIndex}`).toBeLessThan(1e-3);
       for (const e of row.errPx) expect(e.px).toBeLessThan(3);
     }
     expect(r.rows.filter((x) => x.curveId.startsWith('hood')).length).toBe(14);
-    expect(r.maxM).toBeGreaterThan(0.005);
   });
 
   it('reports every observing photo of a point', () => {
