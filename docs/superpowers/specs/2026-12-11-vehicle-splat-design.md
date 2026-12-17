@@ -256,7 +256,7 @@ tram.object3d   // add to the scene; place each body on the track via setBodyTra
 - Use case: assets for the GVB web simulator.
 - Inputs: Gemini-generated multi-angle images.
 - Output: the user chooses A (splat on rig) or B (textured mesh) per vehicle.
-- GPU work on the son's Windows PC (RTX 4060 Ti 8 GB), with file and network handoff.
+- GPU work on a separate Windows PC (RTX 4060 Ti 8 GB), with file and network handoff.
 - No drawings available. Estimate from images, using the specs 30 m, 2.40 m and 310 mm.
 - Three.js in the simulator.
 - Needs bending, doors and lights. Interior only as seen through open doors.
@@ -265,6 +265,13 @@ tram.object3d   // add to the scene; place each body on the track via setBodyTra
 - One type now (15G). One model per type, no per-vehicle variants. An older tram, buses and
   metros come later.
 - Real photos may be added, for measuring and for detail.
+- Goal (2026-12-16): a truly lifelike model. Shape fidelity comes before appearance, so the
+  roadmap is: 1 foundation, 2 type editor, 3 detail shape, 4 images and output B, 5 splat output A.
+- Detail shape (plan 3): the user uploads images per vehicle part, and the tool fits each part into
+  one coherent whole, coarse to fine, checking and freezing each stage. For the 15G: skeleton and
+  silhouette → front bumper → white front panel with folds and hood → headlamp units → windscreen
+  and display window with matrix sign → corner panels, mirrors, wipers → side panels and windows →
+  doors → roof equipment → rear → interior.
 
 ## 12. Calls made by the designer (correct if wrong)
 

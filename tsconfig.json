@@ -1,0 +1,20 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "packages/vehicle-type"
+    },
+    {
+      "path": "packages/rig-builder"
+    },
+    {
+      "path": "packages/type-editor-core"
+    },
+    {
+      "path": "packages/vehicle-loader"
+    },
+    {
+      "path": "apps/studio"
+    }
+  ]
+}

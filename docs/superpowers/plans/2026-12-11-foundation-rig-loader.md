@@ -114,7 +114,7 @@ apps/studio/{index.html, vite.config.ts, src/main.tsx, src/App.tsx, src/Controls
   `package.json` + `tsconfig.json` for each of the three packages
 - Test: `packages/vehicle-type/test/smoke.test.ts`
 
-- [ ] **Step 1:** Run `git init` in `/Users/boma/dyad-apps/vehicle-splat`. Add
+- [ ] **Step 1:** Run `git init` in the project root. Add
   `.gitignore` covering `node_modules`, `dist`, `.DS_Store` and `*.local`.
 - [ ] **Step 2:** Set up the root `package.json`:
   - `"workspaces": ["packages/*", "apps/*"]`

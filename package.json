@@ -1,0 +1,21 @@
+{
+  "name": "vehicle-splat",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -b",
+    "dev": "npm -w apps/studio run dev",
+    "build:pages": "BASE_PATH=/vehicle-splat/ npm -w apps/studio run build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "jsdom": "^31.2.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
