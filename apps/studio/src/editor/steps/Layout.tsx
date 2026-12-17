@@ -1,12 +1,11 @@
 import { useMemo, useState } from 'react';
 import { DOUBLE_DOOR_MIN, WARN_TOL, sideFrame, type Px } from '@vs/type-editor-core';
-import { sideRotatedToRaw } from '../editorState';
+import { layoutAddDefault, sideRotatedToRaw, type LayoutTool } from '../editorState';
 import { ImageCanvas, type Guide } from '../ImageCanvas';
 import { useStoredImage } from '../images';
 import { sideReferenceGuides } from './Side';
 import { Issues, StepLayout, Tool, m2, type StepProps } from './shared';
 
-type LayoutTool = 'joint' | 'door' | 'bogie' | 'pantograph' | 'floor' | 'roof' | 'doorTop';
 const HINT: Record<LayoutTool, [string, string?]> = {
   joint: ['Click the first edge of a bellows', 'Click the other edge of the bellows'],
   door: ['Click one edge of a door', 'Click the other edge of the door'],
@@ -32,6 +31,9 @@ export function LayoutStep({ draft, dispatch, derived, goto }: StepProps) {
   const { img } = useStoredImage(draft.images.side);
   const [tool, setTool] = useState<LayoutTool>('joint');
   const [first, setFirst] = useState<number | null>(null);
+  // Clicks place guides only while this is on: by default only when the tool has no guides yet.
+  // Dragging the active tool's guides works either way.
+  const [adding, setAdding] = useState(() => layoutAddDefault(draft, 'joint'));
   const [msg, setMsg] = useState<string | null>(null);
   const calib = draft.sideCalib;
   const g = draft.side;
@@ -53,10 +55,11 @@ export function LayoutStep({ draft, dispatch, derived, goto }: StepProps) {
     setTool(t);
     setFirst(null);
     setMsg(null);
+    setAdding(layoutAddDefault(draft, t));
   };
 
   const onPlace = (p: Px) => {
-    if (!frame) return;
+    if (!frame || !adding) return;
     const [u, v] = frame.f.rotate(p);
     setMsg(null);
     switch (tool) {
@@ -79,9 +82,11 @@ export function LayoutStep({ draft, dispatch, derived, goto }: StepProps) {
         return;
       case 'pantograph':
         dispatch({ type: 'setPantograph', u });
+        setAdding(false);
         return;
       default:
         dispatch({ type: 'setV', line: V_LINE[tool], v });
+        setAdding(false);
     }
   };
 
@@ -159,7 +164,7 @@ export function LayoutStep({ draft, dispatch, derived, goto }: StepProps) {
     );
   }
 
-  const hint = HINT[tool][first === null ? 0 : 1] ?? HINT[tool][0];
+  const hint = adding ? `${HINT[tool][first === null ? 0 : 1] ?? HINT[tool][0]}. Drag a line of this tool to move it.` : 'Drag a line of this tool to move it. Turn on "Add" to place new ones. Drag pans, wheel zooms.';
   const sorted = <T,>(xs: T[], x: (t: T) => number) => xs.map((t, i) => ({ t, i })).sort((a, b) => x(b.t) - x(a.t));
 
   return (
@@ -176,7 +181,19 @@ export function LayoutStep({ draft, dispatch, derived, goto }: StepProps) {
             <Tool value="roof" current={tool} onPick={pickTool}>Roof</Tool>
             <Tool value="doorTop" current={tool} onPick={pickTool}>Door top</Tool>
           </div>
-          {first !== null && <button className="off" onClick={() => setFirst(null)}>Cancel the first edge</button>}
+          <div className="seg">
+            <button
+              className={adding ? '' : 'off'}
+              data-testid="layout-add"
+              onClick={() => {
+                setAdding((x) => !x);
+                setFirst(null);
+              }}
+            >
+              {adding ? 'Adding: on' : 'Add'}
+            </button>
+            {first !== null && <button className="off" onClick={() => setFirst(null)}>Cancel the first edge</button>}
+          </div>
           {msg && <div className="ed-error">{msg}</div>}
           <div className="ed-field">
             <div className="seg">
@@ -241,7 +258,7 @@ export function LayoutStep({ draft, dispatch, derived, goto }: StepProps) {
         </>
       }
     >
-      <ImageCanvas image={img} guides={guides} mode="place" onPlace={onPlace} onMove={onMove} hint={`${hint}. Drag a line of this tool to move it.`} />
+      <ImageCanvas image={img} guides={guides} mode={adding ? 'place' : 'pan'} onPlace={onPlace} onMove={onMove} hint={hint} />
     </StepLayout>
   );
 }

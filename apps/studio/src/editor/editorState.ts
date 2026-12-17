@@ -251,6 +251,25 @@ function hasBasePlane(d: TypeDraft, key: RectKey): boolean {
   );
 }
 
+export type LayoutTool = 'joint' | 'door' | 'bogie' | 'pantograph' | 'floor' | 'roof' | 'doorTop';
+
+/**
+ * Layout: should "Add" start on for this tool? Only when the draft has no guides of its kind yet,
+ * so a stray click cannot move the pantograph or a line, or add a joint, by accident.
+ */
+export function layoutAddDefault(d: TypeDraft, tool: LayoutTool): boolean {
+  const g = d.side;
+  switch (tool) {
+    case 'joint': return g.joints.length === 0;
+    case 'door': return g.doors.length === 0;
+    case 'bogie': return g.bogies.length === 0;
+    case 'pantograph': return g.pantograph === undefined;
+    case 'floor': return g.floorV === undefined;
+    case 'roof': return g.roofV === undefined;
+    case 'doorTop': return g.doorTopV === undefined;
+  }
+}
+
 /**
  * Planes: should "Draw rectangle" start on for this group? Only when there is nothing yet (no
  * rectangle, no base plane); otherwise a plain drag pans, so it cannot replace the group by accident.

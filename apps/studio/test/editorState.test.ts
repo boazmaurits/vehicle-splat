@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { presets } from '@vs/vehicle-type';
 import { deriveLayout, draftFromType, draftToType, endFrame, newDraft, rearGuidesFromType, sideFrame, type FrontCalib, type SideCalib, type TypeDraft } from '@vs/type-editor-core';
-import { checkFrontCalib, checkSideCalib, drawDefault, editorReducer, endRotatedToRaw, needsRecalibChoice, sideRotatedToRaw } from '../src/editor/editorState';
+import { checkFrontCalib, checkSideCalib, drawDefault, editorReducer, layoutAddDefault, endRotatedToRaw, needsRecalibChoice, sideRotatedToRaw } from '../src/editor/editorState';
 
 const SIDE: SideCalib = { front: [52, 966], rear: [2530, 966], rail: [[400, 966], [2100, 966]] };
 const SIDE_TILTED: SideCalib = { front: [52, 940], rear: [2530, 1030], rail: [[400, 966], [2100, 1028]] };
@@ -359,5 +359,17 @@ describe('editorReducer: planes on a way-B draft', () => {
     const noFleet = structuredClone(gvb);
     for (const s of noFleet.sections) s.fleetNumbers = [];
     expect(drawDefault(draftFromType(noFleet, SIDE, FRONT_C, {}), 'fleet')).toBe(true);
+  });
+});
+
+describe('layoutAddDefault', () => {
+  it('off for a tool whose guides exist, on otherwise', () => {
+    const n = calibrated();
+    for (const t of ['joint', 'door', 'bogie', 'pantograph', 'floor', 'roof', 'doorTop'] as const) expect(layoutAddDefault(n, t), t).toBe(true);
+    const gvb = presets.find((p) => p.id === 'gvb-15g')!;
+    const d = draftFromType(gvb, SIDE, { left: [958, 1197], right: [1762, 1197], rail: [[958, 1514], [1762, 1514]] }, {});
+    for (const t of ['joint', 'door', 'bogie', 'pantograph', 'floor', 'roof', 'doorTop'] as const) expect(layoutAddDefault(d, t), t).toBe(false);
+    expect(layoutAddDefault(editorReducer(n, { type: 'addBogie', u: 500 }), 'bogie')).toBe(false);
+    expect(layoutAddDefault(editorReducer(n, { type: 'addBogie', u: 500 }), 'joint')).toBe(true);
   });
 });
