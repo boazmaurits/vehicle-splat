@@ -248,6 +248,7 @@ function checkDetail(t: VehicleType, issue: IssueFn): void {
   detail.parts.forEach((p, k) => {
     const base = ['detail', 'parts', k];
     if (partIds.has(p.id)) issue([...base, 'id'], `duplicate part id '${p.id}'`);
+    if (p.id.endsWith('_rear')) issue([...base, 'id'], `part id '${p.id}' may not end in '_rear': rear copies are named part_{id}_rear`);
     partIds.add(p.id);
     const endLen = t.sections[p.end === 'front' ? 0 : last].length;
     if (p.kind !== 'frontPanel') {

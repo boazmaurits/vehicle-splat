@@ -152,6 +152,7 @@ export function solvePoint(obs: Observation[], c: Constraint, surface?: THREE.Ob
 
 export interface SkeletonPoint { id: string; label: string; p: Vec3 }
 
+/** Half the track gauge (1435 mm): the inner edge of each rail head, where the gauge is measured. */
 const RAIL_HALF_GAUGE = 0.7175;
 
 /** The side wall's top and bottom: the first and last outline vertices at the greatest half-width. */
@@ -194,7 +195,7 @@ export function skeletonPoints(type: VehicleType, silhouetteFrozen: boolean): Sk
     }
     section.runningGear.forEach((g, k) => {
       for (const [s, z] of both(RAIL_HALF_GAUGE)) {
-        out.push({ id: `bogie-${i}-${k}-rail-${s}`, label: `Section ${i + 1}, bogie ${k + 1}, rail ${s}`, p: [cx + g.x, 0, z] });
+        out.push({ id: `bogie-${i}-${k}-rail-${s}`, label: `Section ${i + 1}, bogie ${k + 1}, rail ${s}, inner edge of rail head`, p: [cx + g.x, 0, z] });
       }
     });
   });

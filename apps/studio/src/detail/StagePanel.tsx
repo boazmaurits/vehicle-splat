@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from '
 import type * as THREE from 'three';
 import { buildRig } from '@vs/rig-builder';
 import {
-  CHECK_WARN_M, PANEL_THICKNESS, STAGE_CURVES, checkStage, envelopeShell, stageEditable,
+  CHECK_WARN_M, PANEL_THICKNESS, STAGE_CURVES, checkStage, envelopeShell, stageEditable, stageParams,
   type CheckRow, type DetailAction, type DetailPhoto, type Px, type SolveResult, type StageId, type StageState,
   type TracedCurve, type TypeDraft,
 } from '@vs/type-editor-core';
@@ -258,10 +258,10 @@ export function StagePanel({ stage, view, type, stageView, cameras, photo, dispa
       for (const k of repeatKeys('section', prefix)) num(`${prefix}sectionD_${k}`, `${end} section ${k} depth`);
     }
   } else if (stage === 'bumper') {
-    num('pathY', 'Path height');
+    num('pathY', 'Path height', stageParams(stage, view, type, cameras).pathY as number | undefined);
   } else {
     num('thickness', 'Panel thickness', PANEL_THICKNESS);
-    num('hoodY', 'Hood path height');
+    num('hoodY', 'Hood path height', stageParams(stage, view, type, cameras).hoodY as number | undefined);
   }
   const sameLabel = stage === 'silhouette' ? 'Rear end is the same as the front' : 'Copy to the rear end';
 

@@ -60,6 +60,12 @@ describe('detail', () => {
     expect(i.some((x) => x.message.includes('id may only contain'))).toBe(true);
   });
 
+  it('refuses part ids ending in _rear (taken by rear copies)', () => {
+    const i = issues(withDetail({ parts: [bumper('bumper'), bumper('bumper_rear')] }));
+    expect(i.some((x) => x.path === 'detail.parts.1.id' && x.message.includes('_rear'))).toBe(true);
+    expect(issues(withDetail({ parts: [bumper('rear_bumper')] }))).toEqual([]);
+  });
+
   it('door check uses the silhouette start', () => {
     expect(issues(withDetail({ silhouette: { front: silhouette(3.0) }, parts: [] })).some((x) => x.message.includes('overlaps the end region'))).toBe(true);
     expect(issues(gvb15g)).toEqual([]);

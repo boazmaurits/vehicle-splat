@@ -5,11 +5,11 @@ import { gvb15g, validateType, type DetailSilhouette, type Vec2, type Vec3, type
 import { sideFrame } from '../src/calibrate';
 import { draftToType } from '../src/derive';
 import { detailReducer, newDetailDraft, skeletonKey, type StageId, type StageState } from '../src/detailDraft';
-import { STAGE_CURVES, photoCameras, solveBumper, solveFrontPanel, solveSilhouette } from '../src/detailSolve';
+import { STAGE_CURVES, photoCameras, solveBumper, solveFrontPanel, solveSilhouette, stageParams } from '../src/detailSolve';
 import { newDraft, type FrontCalib, type SideCalib, type TypeDraft } from '../src/draft';
 import { draftFromType } from '../src/inverse';
 import {
-  CAMS, FOLD, PATH_Y, TRUTH, TRUTH_BUMPER, TRUTH_HOOD, TRUTH_PANEL, TRUTH_SIL, clicksFor, photos, rayD, shellOf, type Clicks,
+  CAMS, FOLD, HOOD_Y, PATH_Y, TRUTH, TRUTH_BUMPER, TRUTH_HOOD, TRUTH_PANEL, TRUTH_SIL, clicksFor, photos, rayD, shellOf, type Clicks,
 } from './fixtures/synthetic-front';
 
 const withDetail = (detail: VehicleDetail): VehicleType => ({ ...structuredClone(gvb15g), detail: structuredClone(detail) });
@@ -317,6 +317,31 @@ describe('panel order, centre crossings and rear copies', () => {
     const same = solveBumper(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), bumper: stage(clicksFor('bumper')) }), gvb15g);
     if (!same.ok) throw new Error(same.errors.join('; '));
     expect(same.value.rearCopy).toBe(true);
+  });
+});
+
+describe('path heights default to the profile front point', () => {
+  it('without pathY or hoodY the paths lie at the profiles\' front-point heights; a differing param warns', () => {
+    const b = clicksFor('bumper');
+    delete b.params.pathY;
+    const sil = frozenSil({ front: TRUTH_SIL });
+    const r = solveBumper(draft({ silhouette: sil, bumper: stage(b) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.value.path.length).toBe(TRUTH_BUMPER.path.length);
+    expect(stageParams('bumper', draft({ silhouette: sil, bumper: stage(b) }), gvb15g).pathY).toBeCloseTo(PATH_Y, 6);
+    expect(r.warnings.some((w) => w.includes('pathY'))).toBe(false);
+    // the check measures the path too
+    const f = clicksFor('frontPanel');
+    delete f.params.hoodY;
+    const d = draft({ silhouette: sil, frontPanel: stage(f) });
+    expect(stageParams('frontPanel', d, gvb15g).hoodY).toBeCloseTo(HOOD_Y, 6);
+    const p = solveFrontPanel(d, gvb15g);
+    if (!p.ok) throw new Error(p.errors.join('; '));
+    // a pathY 1 cm off the profile's front point is reported
+    const off = clicksFor('bumper');
+    off.params = { ...off.params, pathY: PATH_Y + 0.01 };
+    const w = solveBumper(draft({ silhouette: sil, bumper: stage(off) }), gvb15g);
+    expect(w.ok && w.warnings.some((x) => x.includes('pathY') && x.includes('10.0 mm'))).toBe(true);
   });
 });
 

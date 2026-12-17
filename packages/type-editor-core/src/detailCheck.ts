@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { DetailSilhouette, Vec3, VehicleType } from '@vs/vehicle-type';
 import type { StageId, TracedCurve } from './detailDraft';
-import { constraintFor, photoCameras } from './detailSolve';
+import { constraintFor, photoCameras, stageParams } from './detailSolve';
 import type { TypeDraft } from './draft';
 import { endX as endXOf, envelopeShell } from './envelope';
 import { PHOTO_WEIGHT, solvePoint, type Constraint, type Observation } from './trace';
@@ -94,8 +94,9 @@ export function checkStage(stage: StageId, d: TypeDraft, type: VehicleType, root
   const weights = new Map((d.detail?.photos ?? []).map((p) => [p.image.key, PHOTO_WEIGHT[p.source]]));
   const sil = type.detail?.silhouette ?? d.detail?.stages.silhouette?.frozen?.silhouette;
   let envelope: THREE.Mesh | undefined;
+  const params = stageParams(stage, d, type, cams);
   const constraintOf = (c: TracedCurve): Constraint | undefined => {
-    const k = constraintFor(c.id, st.params, type);
+    const k = constraintFor(c.id, params, type);
     return k ?? (c.id.startsWith('curve@') ? c.constraint : undefined);
   };
 

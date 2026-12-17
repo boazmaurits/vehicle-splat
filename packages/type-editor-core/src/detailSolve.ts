@@ -14,7 +14,7 @@ import {
   type VehicleType,
 } from '@vs/vehicle-type';
 import { endCamera, sideCamera, solvePinhole, type ImageCamera, type SolveResult } from './camera';
-import type { StageState, TracedCurve } from './detailDraft';
+import type { StageId, StageState, TracedCurve } from './detailDraft';
 import type { ImageRef, TypeDraft } from './draft';
 import { endX, envelopeD, envelopeShell } from './envelope';
 import { CENTRE_PLANE, PHOTO_WEIGHT, skeletonPoints, solvePoint, type Constraint, type Observation } from './trace';
@@ -107,6 +107,38 @@ export function constraintFor(id: string, params: StageState['params'], type: Ve
     default:
       return undefined;
   }
+}
+
+/** A path height this far (m) from its profile's front-point height is reported. */
+const PATH_HEIGHT_TOL = 0.005;
+/** The plan path of a sweep stage lies at this height param, which defaults to its profile's front-point height. */
+const PATH_HEIGHT: Partial<Record<StageId, { param: string; profile: string }>> = {
+  bumper: { param: 'pathY', profile: 'profile' },
+  frontPanel: { param: 'hoodY', profile: 'hoodProfile' },
+};
+
+/**
+ * The params a stage is solved, checked and shown under: its own, plus a default for an unset path height (`pathY`,
+ * `hoodY`): the height of the profile's most forward resolved point, where the sweep's front edge runs along the path.
+ * The solver, the check and the overlays all use this, so they agree.
+ */
+export function stageParams(stage: StageId, d: TypeDraft, type: VehicleType, cams: Map<string, SolveResult> = photoCameras(d, type)): StageState['params'] {
+  const st = d.detail?.stages[stage];
+  if (!st) return {};
+  const ph = PATH_HEIGHT[stage];
+  const prof = ph && st.curves[ph.profile];
+  if (!ph || !prof || num(st.params[ph.param]) !== undefined) return st.params;
+  const weights = new Map((d.detail?.photos ?? []).map((p) => [p.image.key, PHOTO_WEIGHT[p.source]]));
+  let front: Vec3 | undefined;
+  for (const pt of prof.points) {
+    const obs: Observation[] = pt.obs.flatMap((o) => {
+      const cam = cams.get(o.photo);
+      return cam?.ok ? [{ camera: cam.camera, px: o.px, weight: weights.get(o.photo) ?? 0 }] : [];
+    });
+    const r = solvePoint(obs, CENTRE_PLANE);
+    if (r.ok && (!front || r.p[0] > front[0])) front = r.p; // front parts: the most forward point has the largest x
+  }
+  return front ? { ...st.params, [ph.param]: front[1] } : st.params;
 }
 
 /** Cameras by image key: 'pairs' photos solved from skeleton points, 'plan2' photos from the plan 2 calibrations. */
@@ -380,7 +412,9 @@ function partContext(d: TypeDraft, type: VehicleType, stage: 'bumper' | 'frontPa
   if (!sil) errors.push('Freeze the silhouette first: parts snap to it.');
   if (!st) errors.push(`Trace the ${stage} curves first.`);
   if (!sil || !st) return { errors };
-  return { ctx: context(d, type, st), shell: envelopeShell(type, sil), sil };
+  const ctx = context(d, type, st);
+  ctx.stage = { ...st, params: stageParams(stage, d, type, ctx.cams) };
+  return { ctx, shell: envelopeShell(type, sil), sil };
 }
 
 /**
@@ -409,7 +443,7 @@ function circumradius(a: Vec2, b: Vec2, c: Vec2): number {
  */
 function solveSweep(
   ctx: Ctx,
-  ids: { profile: string; path: string },
+  ids: { profile: string; path: string; height: string },
   snap?: (dd: number, z: number, k: number, yFront: number) => number,
 ): { profile: { pts: Vec2[]; sharp: number[] }; path: Vec2[] } | undefined {
   const st = ctx.stage;
@@ -434,6 +468,10 @@ function solveSweep(
   let minK = 0;
   pts.forEach((p, k) => (p[0] < pts[minK][0] ? (minK = k) : 0));
   const yFront = pts[minK][1];
+  const pathY = num(st.params[ids.height]);
+  if (pathY !== undefined && Math.abs(pathY - yFront) > PATH_HEIGHT_TOL) {
+    ctx.warnings.push(`The path height ${ids.height} (${pathY.toFixed(3)} m) is ${mm(Math.abs(pathY - yFront))} from the height of '${ids.profile}' at its front point (${yFront.toFixed(3)} m); the part's front edge does not run along its path. Clear ${ids.height} to use the profile's height.`);
+  }
   const path = inBox(ctx, ids.path, 'front', ['d', 'z'], snap ? rawPath.map(([dd, z], k): Vec2 => [snap(dd, z, k, yFront), z]) : rawPath);
   const shift = path[0][0] - pts[minK][0];
   pts = inBox(ctx, ids.profile, 'front', ['d', 'y'], pts.map(([dd, y]): Vec2 => [dd + shift, y]));
@@ -458,7 +496,7 @@ export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPa
   if (ctx.errors.length) return { ok: false, errors: ctx.errors };
 
   // Snap: the profile's most forward point rides on the envelope at its own height.
-  const sweep = solveSweep(ctx, { profile: 'profile', path: 'path' }, (dd, z, k, yFront) => {
+  const sweep = solveSweep(ctx, { profile: 'profile', path: 'path', height: 'pathY' }, (dd, z, k, yFront) => {
     const e = envelopeD(shell, type, yFront, z);
     if (e !== undefined) return e;
     ctx.errors.push(`Path point ${k} (z = ${z.toFixed(3)} m) misses the frozen silhouette at the bumper's height (y = ${yFront.toFixed(3)} m), so it cannot be snapped; trace the path inside the silhouette.`);
@@ -519,7 +557,7 @@ export function solveFrontPanel(d: TypeDraft, type: VehicleType): StageSolve<Fro
   const panel: PatchPartDef = { id: 'frontPanel', kind: 'frontPanel', end: 'front', rearCopy: copy, curves, thickness };
   let hood: SweepPartDef | undefined;
   if (hasHood[0]) {
-    const sweep = solveSweep(ctx, { profile: 'hoodProfile', path: 'hoodPath' });
+    const sweep = solveSweep(ctx, { profile: 'hoodProfile', path: 'hoodPath', height: 'hoodY' });
     if (!sweep) return { ok: false, errors: ctx.errors };
     hood = { id: 'hood', kind: 'hood', end: 'front', rearCopy: copy, ...sweep };
   }

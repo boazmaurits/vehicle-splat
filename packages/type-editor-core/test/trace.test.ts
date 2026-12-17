@@ -103,6 +103,11 @@ describe('solvePoint', () => {
 
 const INSET = 0.001;
 describe('skeletonPoints', () => {
+  it('rail points are labelled as the inner edge of the rail head', () => {
+    const rails = skeletonPoints(gvb15g, false).filter((p) => p.id.includes('-rail-'));
+    expect(rails.length).toBeGreaterThan(0);
+    for (const r of rails) expect(r.label).toMatch(/inner edge of rail head/);
+  });
   const sil = {
     start: 2.2,
     sideTop: [[0, 3.0], [2.2, 3.6]] as Vec2[],

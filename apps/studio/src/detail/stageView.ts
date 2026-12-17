@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 import {
-  ENABLED_STAGES, PHOTO_WEIGHT, STAGE_CURVES, constraintFor, envelopeShell, photoCameras, solveBumper, solveFrontPanel,
+  ENABLED_STAGES, PHOTO_WEIGHT, STAGE_CURVES, constraintFor, envelopeShell, photoCameras, solveBumper, solveFrontPanel, stageParams,
   solvePoint, solveSilhouette,
   type Constraint, type Observation, type Px, type SolveResult, type StageCurveDef, type StageId, type StageState,
   type TracedCurve, type TypeDraft,
@@ -144,12 +144,13 @@ export function curveGuides(
     return (surface ??= sil ? envelopeShell(type, sil) : undefined);
   };
 
+  const params = opts.reproject !== false ? stageParams(stage, d, type, cams) : st.params;
   const out: CurveGuide[] = [];
   for (const id of Object.keys(st.curves).sort()) {
     const c = st.curves[id];
     const own: { px: Px; k: number }[] = [];
     const other: { px: Px; k: number }[] = [];
-    const con = here?.ok && opts.reproject !== false ? curveConstraint(c, st.params, type) : undefined;
+    const con = here?.ok && opts.reproject !== false ? curveConstraint(c, params, type) : undefined;
     c.points.forEach((pt, k) => {
       const mine = pt.obs.find((o) => o.photo === photoKey);
       if (mine) {
