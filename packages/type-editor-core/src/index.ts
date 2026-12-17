@@ -13,5 +13,6 @@ export * from './camera';
 export * from './trace';
 export * from './detailDraft';
 export * from './envelope';
+export * from './repin';
 export * from './detailSolve';
 export * from './detailCheck';

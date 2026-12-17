@@ -245,7 +245,7 @@ export function StagePanel({ stage, view, type, stageView, cameras, photo, dispa
 
   // ---- params ----
   const repeatKeys = (name: string, prefix: string) =>
-    slotIds({ def: STAGE_CURVES.silhouette.find((c) => c.id === name)!, prefix }, st).map((id) => parseId(id).key!);
+    slotIds({ def: Object.values(STAGE_CURVES).flat().find((c) => c.id === name)!, prefix }, st).map((id) => parseId(id).key!);
   const ends = stage === 'silhouette' && params.rearSameAsFront === false ? ['', 'rear:'] : [''];
   const paramFields: ReactNode[] = [];
   const num = (key: string, text: string, fallback?: number) =>
@@ -262,6 +262,11 @@ export function StagePanel({ stage, view, type, stageView, cameras, photo, dispa
   } else {
     num('thickness', 'Panel thickness', PANEL_THICKNESS);
     num('hoodY', 'Hood path height', stageParams(stage, view, type, cameras).hoodY as number | undefined);
+    // a rank that overrides the height order of the panel curves
+    for (const k of repeatKeys('curve', '')) {
+      const key = `order_${k}`;
+      paramFields.push(<ParamField key={key} label={`curve@${k}: Order (0 = bottom)`} value={params[key]} unit="" positive={false} disabled={!editable} onCommit={(v) => param(key, v)} onClear={() => dispatch({ type: 'clearParam', stage, key })} />);
+    }
   }
   const sameLabel = stage === 'silhouette' ? 'Rear end is the same as the front' : 'Copy to the rear end';
 

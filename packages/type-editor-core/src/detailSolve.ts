@@ -17,6 +17,7 @@ import { endCamera, sideCamera, solvePinhole, type ImageCamera, type SolveResult
 import type { StageId, StageState, TracedCurve } from './detailDraft';
 import type { ImageRef, TypeDraft } from './draft';
 import { endX, envelopeD, envelopeShell } from './envelope';
+import { repinSilhouette } from './repin';
 import { CENTRE_PLANE, PHOTO_WEIGHT, skeletonPoints, solvePoint, type Constraint, type Observation } from './trace';
 
 type SolvedStage = 'silhouette' | 'bumper' | 'frontPanel';
@@ -267,7 +268,8 @@ function distinctCount(pts: readonly (readonly number[])[], closed = false): num
  */
 function checkCandidate(ctx: Ctx, d: TypeDraft, stage: SolvedStage, value: { silhouette?: DetailSilhouette; parts?: DetailPartDef[] }, what: string) {
   const others = Object.entries(d.detail?.stages ?? {}).filter(([id]) => id !== stage).map(([, st]) => st?.frozen);
-  const silhouette = value.silhouette ?? others.find((f) => f?.silhouette)?.silhouette;
+  const frozenSil = others.find((f) => f?.silhouette)?.silhouette;
+  const silhouette = value.silhouette ?? (frozenSil && repinSilhouette(frozenSil, ctx.type.crossSection));
   const parts = [...others.flatMap((f) => f?.parts ?? []), ...(value.parts ?? [])];
   const r = validateType({ ...ctx.type, detail: { ...(silhouette ? { silhouette } : {}), parts } });
   if (!r.ok) for (const i of r.issues) ctx.errors.push(`The solved ${what} does not validate: ${i.path}: ${i.message}.`);
@@ -406,7 +408,9 @@ export function solveSilhouette(d: TypeDraft, type: VehicleType): StageSolve<Det
 
 /** The stage, the frozen silhouette and its envelope; or the errors that block a part stage. */
 function partContext(d: TypeDraft, type: VehicleType, stage: 'bumper' | 'frontPanel'): { ctx: Ctx; shell: THREE.Mesh; sil: DetailSilhouette } | { errors: string[] } {
-  const sil = d.detail?.stages.silhouette?.frozen?.silhouette;
+  // the frozen silhouette on the current skeleton, as derive puts it into the type
+  const frozen = d.detail?.stages.silhouette?.frozen?.silhouette;
+  const sil = frozen && repinSilhouette(frozen, type.crossSection);
   const st = d.detail?.stages[stage];
   const errors: string[] = [];
   if (!sil) errors.push('Freeze the silhouette first: parts snap to it.');

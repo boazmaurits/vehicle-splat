@@ -622,6 +622,23 @@ describe('detail derive', () => {
     expect(r.warnings.some((w) => w.code === 'detail-skeleton-changed' && /left out/.test(w.message))).toBe(true);
   });
 
+  it('after a skeleton change the part stages solve against the re-pinned silhouette, without refreezing it (R20)', () => {
+    const t = withDetail(TRUTH);
+    const d = withRoof(t, t.specs.height + 0.05);
+    d.detail = { ...d.detail!, photos: photos() };
+    d.detail = detailReducer(d.detail, { type: 'unfreeze', stage: 'bumper' });
+    for (const curve of clicksFor('bumper').curves) d.detail = detailReducer(d.detail, { type: 'setCurve', stage: 'bumper', curve });
+    const type = draftToType(d).type;
+    const b = solveBumper(d, type);
+    if (!b.ok) throw new Error(b.errors.join('; '));
+    expect(d.detail.stages.silhouette!.frozen!.silhouette).toEqual(TRUTH.silhouette);
+    d.detail = detailReducer(d.detail, { type: 'freeze', stage: 'bumper', frozen: { parts: [b.value] } });
+    d.detail = detailReducer(d.detail, { type: 'unfreeze', stage: 'frontPanel' });
+    for (const curve of clicksFor('frontPanel').curves) d.detail = detailReducer(d.detail, { type: 'setCurve', stage: 'frontPanel', curve });
+    const p = solveFrontPanel(d, draftToType(d).type);
+    if (!p.ok) throw new Error(p.errors.join('; '));
+  });
+
   it('plan 2 photos use the plan 2 calibrations', () => {
     const d = base();
     d.images.front = { key: 'f', width: 1600, height: 1200, name: 'front.png' };

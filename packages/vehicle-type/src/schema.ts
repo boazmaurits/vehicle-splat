@@ -180,6 +180,15 @@ function checkDetail(t: VehicleType, issue: IssueFn): void {
     if (y !== undefined && (y < -DETAIL_TOL || y > height + DETAIL_TOL)) issue(path, `y=${y} exceeds specs.height ${height} or is below 0`);
   };
 
+  // one section carries both end regions: they may meet but not overlap
+  const sil = detail.silhouette;
+  if (sil && last === 0) {
+    const front = sil.front.start, rear = (sil.rear ?? sil.front).start, len = t.sections[0].length;
+    if (front + rear > len + DETAIL_TOL) {
+      issue(['detail', 'silhouette'], `the front end region (${front} m) and the rear end region (${rear} m) overlap: together they exceed the single section's length of ${len} m`);
+    }
+  }
+
   const ends: ['front' | 'rear', EndSilhouette | undefined][] = [
     ['front', detail.silhouette?.front],
     ['rear', detail.silhouette?.rear],

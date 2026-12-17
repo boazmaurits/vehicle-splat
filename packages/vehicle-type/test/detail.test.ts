@@ -97,6 +97,23 @@ describe('detail', () => {
     expect(endRegionStart(gvb15g, gvb15g.sections.length - 1, 'rear')).toBe(gvb15g.sections[gvb15g.sections.length - 1].nose!.length);
   });
 
+  it('refuses a single section whose front and rear end regions overlap (R20)', () => {
+    const one = (front: number, rear?: number): VehicleType => ({
+      ...gvb15g,
+      specs: { ...gvb15g.specs, length: 4 },
+      sections: [{ ...gvb15g.sections[0], length: 4, doors: [], runningGear: [] }],
+      detail: { silhouette: { front: silhouette(front), ...(rear !== undefined ? { rear: silhouette(rear) } : {}) }, parts: [] },
+    });
+    const overlap = (t: VehicleType) => issues(t).filter((x) => x.path === 'detail.silhouette' && x.message.includes('overlap'));
+    expect(overlap(one(2.0, 2.0))).toEqual([]);
+    expect(overlap(one(2.2, 2.0))).toHaveLength(1);
+    expect(overlap(one(2.2, 2.0))[0].message).toMatch(/front end region \(2\.2 m\) and the rear end region \(2 m\).*4 m/);
+    // the rear mirrors the front when absent
+    expect(overlap(one(2.1))).toHaveLength(1);
+    // several sections: each region has its own section
+    expect(issues(withDetail({ silhouette: { front: silhouette(), rear: silhouette() }, parts: [] }))).toEqual([]);
+  });
+
   it('start must not exceed the end section length', () => {
     const i = issues(withDetail({ silhouette: { front: silhouette(gvb15g.sections[0].length + 0.5) }, parts: [] }));
     expect(i.some((x) => x.path === 'detail.silhouette.front.start')).toBe(true);
