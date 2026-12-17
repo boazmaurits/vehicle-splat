@@ -11,8 +11,8 @@ import { calibMessage } from './calibText';
 const OVERLAY_OPACITY = 0.8;
 const SUSPECT_COLOR = '#ff7043';
 
-/** The skeleton overlay of a solved camera, as a segments guide. */
-function useSkeletonOverlay(edges: RigEdges | undefined, camera: ImageCamera | undefined): Guide | undefined {
+/** The rig overlay (skeleton and detail) of a solved camera, as a segments guide. */
+export function useSkeletonOverlay(edges: RigEdges | undefined, camera: ImageCamera | undefined): Guide | undefined {
   return useMemo(() => {
     if (!edges || !camera) return undefined;
     const points = projectSegments(viewSegments(edges, camera.three()), camera);

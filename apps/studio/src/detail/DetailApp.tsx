@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { skeletonPoints } from '@vs/type-editor-core';
+import { skeletonPoints, type StageId } from '@vs/type-editor-core';
 import { listDrafts, loadDraft } from '../storage';
 import { Live3D } from '../editor/Live3D';
 import { deriveSafe } from '../editor/useDraft';
@@ -8,7 +8,9 @@ import { StepLayout } from '../editor/steps/shared';
 import { CalibratePhoto } from './CalibratePhoto';
 import { PhotoStrip } from './PhotoStrip';
 import { StageList } from './StageList';
+import { StagePanel, useStageView } from './StagePanel';
 import { useDetailDraft } from './useDetailDraft';
+import { useSegmenter } from './useSegmenter';
 
 const NOT_READY = 'Finish the type in the Type editor first';
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -73,7 +75,12 @@ function DraftPicker({ onOpen }: { onOpen: (id: string) => void }) {
 export function DetailApp() {
   const [id, setId] = useState<string | null>(null);
   const [photoKey, setPhotoKey] = useState<string | null>(null);
+  /** The stage being traced; null while calibrating photos. */
+  const [stage, setStage] = useState<StageId | null>(null);
   const { draft, view, dispatch, derived, type, cameras, loading, saveError } = useDetailDraft(id);
+  // Here, not in the per-photo views: switching photos keeps the worker (and a load failure) alive.
+  const segmenter = useSegmenter();
+  const stageView = useStageView(stage, view, type ?? undefined);
 
   const photos = view?.detail?.photos ?? [];
   const photo = photos.find((p) => p.image.key === photoKey) ?? photos[0];
@@ -96,7 +103,20 @@ export function DetailApp() {
     );
   } else {
     const strip = <PhotoStrip photos={photos} cameras={cameras} pointIds={pointIds} selected={photo?.image.key ?? null} onSelect={setPhotoKey} dispatch={dispatch} />;
-    body = photo ? (
+    body = stage ? (
+      <StagePanel
+        key={stage}
+        stage={stage}
+        view={view}
+        type={type}
+        stageView={stageView}
+        cameras={cameras}
+        photo={photo}
+        dispatch={dispatch}
+        segmenter={segmenter}
+        header={strip}
+      />
+    ) : photo ? (
       <CalibratePhoto key={photo.image.key} photo={photo} result={cameras.get(photo.image.key)} type={type} dispatch={dispatch} header={strip} />
     ) : (
       <StepLayout controls={strip}>
@@ -111,15 +131,26 @@ export function DetailApp() {
         {draft && (
           <div className="ed-title">
             <strong>{draft.name}</strong> <span className="ed-muted">{draft.id}</span>
-            <div><button className="link" onClick={() => setId(null)}>Open another draft</button></div>
+            <div><button className="link" onClick={() => { setId(null); setStage(null); }}>Open another draft</button></div>
             {saveError && <div className="ed-error">Autosave failed: {saveError}</div>}
           </div>
         )}
-        {ready && <StageList type={type} detail={draft.detail!} />}
+        {ready && (
+          <>
+            <ol className="ed-steps">
+              <li>
+                <button className={stage === null ? 'active' : ''} onClick={() => setStage(null)} data-testid="detail-calibrate">
+                  <span>Calibrate photos</span>
+                </button>
+              </li>
+            </ol>
+            <StageList type={type} detail={draft.detail!} current={stage ?? undefined} onPick={setStage} />
+          </>
+        )}
       </div>
       {body}
       <aside className="ed-side">
-        <Live3D type={type} />
+        <Live3D type={stage ? stageView.shownType : type} />
         {ready && <SaveControls draft={draft} derived={derived} />}
       </aside>
     </div>
