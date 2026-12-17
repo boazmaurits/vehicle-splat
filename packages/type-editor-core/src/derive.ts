@@ -462,6 +462,25 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
   return { type, warnings, ok };
 }
 
+/**
+ * Whether `draftToType` gives the same result for both drafts, judged by reference (reducers keep unchanged parts):
+ * every draft field but `detail` is the same, and of the detail only what derive reads is — the skeleton key and each
+ * stage's presence, `needsCheck` and last frozen value. Detail photos, traced curves, params and status never reach
+ * the type, so calibrating or tracing does not re-derive (and rebuild) the rig.
+ */
+export function sameForDerive(a: TypeDraft, b: TypeDraft): boolean {
+  if (a === b) return true;
+  const ra = a as unknown as Record<string, unknown>, rb = b as unknown as Record<string, unknown>;
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (k !== 'detail' && ra[k] !== rb[k]) return false;
+  const da = a.detail, db = b.detail;
+  if (!da || !db) return da === db;
+  if (da.skeletonKey !== db.skeletonKey) return false;
+  return STAGE_TEMPLATE.every((id) => {
+    const sa = da.stages[id], sb = db.stages[id];
+    return !sa || !sb ? sa === sb : sa.needsCheck === sb.needsCheck && sa.frozen === sb.frozen;
+  });
+}
+
 const GROUP_LABEL: Record<GroupKey, string> = {
   headlight: 'Headlight rectangle',
   indicator: 'Indicator rectangle',

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { draftToType, type TypeDraft, type Warning } from '@vs/type-editor-core';
+import { draftToType, sameForDerive, type TypeDraft, type Warning } from '@vs/type-editor-core';
 import type { VehicleType } from '@vs/vehicle-type';
 import { loadDraft, saveDraft } from '../storage';
 import { editorReducer, type EditorAction } from './editorState';
@@ -18,9 +18,22 @@ export function deriveSafe(d: TypeDraft): Derived {
 }
 
 /**
+ * `derive` memoised on what it reads (`sameForDerive`): the last result is returned again while only detail photos,
+ * traced curves, params or stage status changed, so calibrating and tracing never re-derive the full rig.
+ */
+export function deriveCache(derive: (d: TypeDraft) => Derived = deriveSafe): (d: TypeDraft) => Derived {
+  let last: { d: TypeDraft; out: Derived } | undefined;
+  return (d) => {
+    if (last && sameForDerive(last.d, d)) return last.out;
+    last = { d, out: derive(d) };
+    return last.out;
+  };
+}
+
+/**
  * The draft with the given id, loaded from IndexedDB. Every change is autosaved after a 300 ms
  * debounce (and flushed when the id changes or the editor unmounts); `derived` is `draftToType`
- * of the current draft, memoised.
+ * of the current draft, memoised (`deriveCache`).
  */
 export function useDraft(id: string | null) {
   const [draft, setDraft] = useState<TypeDraft | null>(null);
@@ -87,6 +100,7 @@ export function useDraft(id: string | null) {
   }, [flush]);
 
   const dispatch = useCallback((a: EditorAction) => setDraft((d) => (d ? editorReducer(d, a) : d)), []);
-  const derived = useMemo(() => (draft ? deriveSafe(draft) : null), [draft]);
+  const derive = useMemo(() => deriveCache(), []);
+  const derived = useMemo(() => (draft ? derive(draft) : null), [draft, derive]);
   return { draft, dispatch, derived, loading, saveError };
 }
