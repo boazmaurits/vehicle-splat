@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildBody } from '@vs/rig-builder';
+import { buildBody, silhouetteRing } from '@vs/rig-builder';
 import {
   gvb15g,
   type DetailSilhouette,
@@ -26,7 +26,11 @@ export const T = gvb15g;
 const XF = T.specs.length / 2;
 const START = T.sections[0].nose!.length;
 
-export const TRUTH_SIL: EndSilhouette = {
+/**
+ * The builder maps the ring at depth d onto [sideBottom(d), sideTop(d)] and scales it to the plan half widths, so the
+ * outline keys are pre-normalised with it (`silhouetteRing`): the built shell then passes through the traced outlines.
+ */
+const RAW_SIL: EndSilhouette = {
   start: START,
   sideTop: [[0, 3.2], [0.5, 3.42], [1.2, 3.55], [START, 3.6]],
   sideBottom: [[0, 0.32], [0.9, 0.27], [START, 0.25]],
@@ -36,6 +40,12 @@ export const TRUTH_SIL: EndSilhouette = {
   ],
   endOutline: T.crossSection.map(([z, y]): Vec2 => [z * 0.7, y]),
   sections: [{ d: 0.8, outline: T.crossSection.map(([z, y]): Vec2 => [z * 0.9, y]) }],
+};
+const RING_N = 48;
+export const TRUTH_SIL: EndSilhouette = {
+  ...RAW_SIL,
+  endOutline: silhouetteRing(T.crossSection, RAW_SIL, 0, RING_N),
+  sections: [{ d: 0.8, outline: silhouetteRing(T.crossSection, RAW_SIL, 0.8, RING_N) }],
 };
 export const PLAN_Y = TRUTH_SIL.plan.map((p) => p.y);
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildRig } from '@vs/rig-builder';
-import type { DetailPartDef, DetailSilhouette, VehicleType } from '@vs/vehicle-type';
+import type { DetailPartDef, DetailSilhouette, VehicleDetail, VehicleType } from '@vs/vehicle-type';
 import { CHECK_WARN_M, checkStage } from '../src/detailCheck';
 import { newDetailDraft, type StageId, type StageState } from '../src/detailDraft';
 import { newDraft, type TypeDraft } from '../src/draft';
@@ -16,7 +16,14 @@ const stageOf = (c: Clicks, frozen?: StageState['frozen']): StageState => ({
 const sil = (s: DetailSilhouette) => ({ silhouette: s });
 const parts = (p: DetailPartDef[]) => ({ parts: p });
 
-function setup(clicks: Partial<Record<'silhouette' | 'bumper' | 'frontPanel', Clicks>> = {}) {
+/** The rig of a stage as it is built while that stage is checked: the frozen stages up to and including it (parts recess the shell). */
+const BUILT: Record<'silhouette' | 'bumper' | 'frontPanel', VehicleDetail> = {
+  silhouette: { silhouette: TRUTH.silhouette, parts: [] },
+  bumper: { silhouette: TRUTH.silhouette, parts: [TRUTH_BUMPER] },
+  frontPanel: TRUTH,
+};
+
+function setup(clicks: Partial<Record<'silhouette' | 'bumper' | 'frontPanel', Clicks>> = {}, stage: keyof typeof BUILT = 'frontPanel', detail: VehicleDetail = BUILT[stage]) {
   const d: TypeDraft = newDraft('gvb-15g', 'GVB 15G');
   d.detail = {
     ...newDetailDraft(T),
@@ -27,7 +34,7 @@ function setup(clicks: Partial<Record<'silhouette' | 'bumper' | 'frontPanel', Cl
       frontPanel: stageOf(clicks.frontPanel ?? clicksFor('frontPanel'), parts([TRUTH_PANEL, TRUTH_HOOD])),
     },
   };
-  const type: VehicleType = { ...structuredClone(T), detail: structuredClone(TRUTH) };
+  const type: VehicleType = { ...structuredClone(T), detail: structuredClone(detail) };
   return { d, type, root: buildRig(type) };
 }
 
@@ -43,54 +50,69 @@ function moved(c: Clicks, curveId: string, k: number): Clicks {
 }
 
 describe('detail check metrics', () => {
-  // The builder normalises the traced end outline and sections to the side and plan curves, and the fixture's outlines are
-  // not consistent with them (the end outline is 0.4 m too tall), so those rows measure that mismatch, not mesh error.
-  const shapeOnly = (id: string) => /^(endOutline|section@)/.test(id);
-
-  it('zero distance on truth: silhouette side and plan curves', () => {
-    const { d, type, root } = setup();
+  it('zero distance on truth: silhouette', () => {
+    const { d, type, root } = setup({}, 'silhouette');
     const r = checkStage('silhouette', d, type, root);
-    const rows = r.rows.filter((x) => !shapeOnly(x.curveId));
-    expect(rows.length).toBeGreaterThan(20);
-    // plan curves: the shell samples rings every 1/20 m, a chord of up to ~2.5 mm on the plan bulge
-    for (const row of rows) expect(row.distM).toBeLessThan(row.curveId.startsWith('plan') ? 0.005 : 1e-3);
-    for (const row of rows) for (const e of row.errPx) expect(e.px).toBeLessThan(3);
+    expect(r.rows.length).toBeGreaterThan(100);
+    for (const row of r.rows) {
+      // The end outline and sections are meshed as rings of 2 x 48 arc-length samples, which cut the corners of the
+      // dense traced polyline (measured: endOutline 4.8 mm, section 4.1 mm); the side and plan curves are on the mesh.
+      const outline = /^(endOutline|section@)/.test(row.curveId);
+      expect(row.distM, `${row.curveId}#${row.pointIndex}`).toBeLessThan(outline ? 0.006 : 1e-3);
+      for (const e of row.errPx) expect(e.px).toBeLessThan(3);
+    }
     expect(r.maxM).toBe(Math.max(...r.rows.map((x) => x.distM)));
     expect(r.rmsM).toBeGreaterThan(0);
     expect(r.rmsM).toBeLessThanOrEqual(r.maxM);
   });
 
-  it('flags an end outline that disagrees with the side profile', () => {
-    const { d, type, root } = setup();
+  it('flags an end outline that disagrees with the traced one', () => {
+    // a dent in the built end outline between the plan heights, which the builder's normalisation cannot undo
+    const dented = structuredClone(TRUTH_SIL);
+    dented.endOutline = dented.endOutline.map(([z, y]): [number, number] => (y > 1.5 && y < 2.2 ? [z - 0.3, y] : [z, y]));
+    const { d, type, root } = setup({}, 'silhouette', { silhouette: { front: dented }, parts: [] });
     const r = checkStage('silhouette', d, type, root);
+    expect(r.rows.filter((x) => x.distM > CHECK_WARN_M).every((x) => x.curveId === 'endOutline' || x.curveId.startsWith('section@'))).toBe(true);
     expect(r.rows.some((x) => x.curveId === 'endOutline' && x.distM > CHECK_WARN_M)).toBe(true);
   });
 
-  // The panel is a Catmull-Rom patch of curves resampled to 24 points: between them it is a chord, up to ~7 mm inside the
-  // envelope the traced points lie on.
-  it.each([['bumper', 1e-3], ['frontPanel', 0.01]] as const)('zero distance on truth: %s', (stage, tol) => {
-    const { d, type, root } = setup();
-    const r = checkStage(stage, d, type, root);
-    expect(r.rows.length).toBeGreaterThan(20);
-    expect(r.maxM).toBeLessThan(tol);
-    expect(r.rmsM).toBeLessThanOrEqual(r.maxM);
+  it('zero distance on truth: bumper', () => {
+    const { d, type, root } = setup({}, 'bumper');
+    const r = checkStage('bumper', d, type, root);
+    expect(r.rows.length).toBe(28);
+    expect(r.maxM).toBeLessThan(1e-3);
     for (const row of r.rows) for (const e of row.errPx) expect(e.px).toBeLessThan(3);
   });
 
-  it('reports every observing photo of a point', () => {
+  it('zero distance on truth: front panel and hood', () => {
     const { d, type, root } = setup();
+    const r = checkStage('frontPanel', d, type, root);
+    for (const row of r.rows) {
+      // The hood is a sweep and lies on its mesh. The panel patch resamples each curve to 24 points by arc length, which
+      // drops the traced vertices: the defining points of curve@0/1/2 sit up to 3.5/6.4/5.8 mm off the patch, which is
+      // exactly what resampling the fixture polylines to 24 points predicts (independently computed).
+      const tol = row.curveId.startsWith('curve@') ? 0.007 : 1e-3;
+      expect(row.distM, `${row.curveId}#${row.pointIndex}`).toBeLessThan(tol);
+      for (const e of row.errPx) expect(e.px).toBeLessThan(3);
+    }
+    expect(r.rows.filter((x) => x.curveId.startsWith('hood')).length).toBe(14);
+    expect(r.maxM).toBeGreaterThan(0.005);
+  });
+
+  it('reports every observing photo of a point', () => {
+    const { d, type, root } = setup({}, 'bumper');
     const row = checkStage('bumper', d, type, root).rows.find((x) => x.curveId === 'path')!;
     expect(row.errPx.map((e) => e.photo).sort()).toEqual([CAMS.front.image.key, CAMS.q34.image.key].sort());
   });
 
   it('reports a moved point', () => {
     const k = 8;
-    const { d, type, root } = setup({ silhouette: moved(clicksFor('silhouette'), 'sideTop', k) });
+    const { d, type, root } = setup({ silhouette: moved(clicksFor('silhouette'), 'sideTop', k) }, 'silhouette');
     const r = checkStage('silhouette', d, type, root);
     const row = r.rows.find((x) => x.curveId === 'sideTop' && x.pointIndex === k)!;
     expect(row.distM).toBeGreaterThan(CHECK_WARN_M);
     expect(row.errPx.some((e) => e.px > 5)).toBe(true);
-    const was = checkStage('silhouette', setup().d, type, root).rows.find((x) => x.curveId === 'sideTop' && x.pointIndex === k)!;
+    const was = checkStage('silhouette', setup({}, 'silhouette').d, type, root).rows.find((x) => x.curveId === 'sideTop' && x.pointIndex === k)!;
     expect(was.distM).toBeLessThan(1e-3);
   });
 

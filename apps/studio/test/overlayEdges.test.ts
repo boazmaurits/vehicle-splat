@@ -54,15 +54,22 @@ describe('overlay edges', () => {
     expect(px[1][1]).toBeCloseTo(projectToPx(cam, IMG, [0, H, 0])[1], 3);
   });
 
-  it('a perspective camera lands silhouette corners on the photo', () => {
-    const cam = POSES.threeQuarterFront();
-    const solved = solvePinhole(CALIB_POINTS.map((c) => ({ pointId: c.id, p: c.p, px: cam.project(c.p) })), cam.image);
+  it('a perspective view outlines the silhouette and lands it on the photo', () => {
+    const truth = POSES.threeQuarterFront();
+    const solved = solvePinhole(CALIB_POINTS.map((c) => ({ pointId: c.id, p: c.p, px: truth.project(c.p) })), truth.image);
     if (!solved.ok) throw new Error(solved.error);
-    const corners: [number, number, number][] = [[15, 0.3, 1.2], [15, 3.5, -1.0], [-15, 0.3, 1.2], [5, 2.2, 1.2]];
-    const segs = new Float32Array(corners.flat());
-    const px = projectSegments(segs, solved.camera);
+    const segs = viewSegments(edges, solved.camera.three());
+    // silhouette-only edges (the ones after the creases): the nose crest ends at the extreme, the roof crest at z = 0.3
+    const sil = segs.subarray(edges.fixed.length);
+    const ends: [number, number, number][] = [];
+    for (let k = 0; k < sil.length; k += 3) ends.push([sil[k], sil[k + 1], sil[k + 2]]);
+    const near = (p: [number, number, number], q: [number, number, number]) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.02;
+    const corners = [ends.reduce((a, b) => (b[0] > a[0] ? b : a)), ends.find((p) => near(p, [12.8, 3.56, 0.3]))!];
+    expect(corners[0][0]).toBeCloseTo(15, 3);
+    expect(corners[1]).toBeDefined();
+    const px = projectSegments(new Float32Array(corners.flat()), solved.camera);
     corners.forEach((c, k) => {
-      const want = cam.project(c);
+      const want = truth.project(c);
       expect(Math.hypot(px[k][0] - want[0], px[k][1] - want[1])).toBeLessThan(1);
     });
   });
