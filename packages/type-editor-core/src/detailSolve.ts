@@ -192,9 +192,28 @@ function solveParamCurve(ctx: Ctx, id: string, surface?: THREE.Object3D): { p: V
 }
 
 /** Every pin that moves a point further than DETAIL_TOL is reported (R2). */
-function pinned(ctx: Ctx, what: string, from: Vec2, to: Vec2, why: string) {
-  const m = Math.hypot(from[0] - to[0], from[1] - to[1]);
+function pinned(ctx: Ctx, what: string, from: readonly number[], to: readonly number[], why: string) {
+  const m = Math.hypot(...from.map((v, i) => v - to[i]));
   if (m > DETAIL_TOL) ctx.warnings.push(`${what} was moved ${mm(m)} ${why}.`);
+}
+
+type Axis = 'd' | 'y' | 'z';
+/**
+ * Clamps every point of a curve, given as end-local coordinates along `axes`, into the box `validateType` enforces:
+ * 0 ≤ d ≤ end section length, 0 ≤ y ≤ height, 0 ≤ z ≤ width / 2. Moves beyond DETAIL_TOL are reported (R2).
+ */
+function inBox<P extends number[]>(ctx: Ctx, id: string, end: 'front' | 'rear', axes: Axis[], pts: P[]): P[] {
+  const { specs, sections } = ctx.type;
+  const hi: Record<Axis, number> = {
+    d: sections[end === 'front' ? 0 : sections.length - 1].length,
+    y: specs.height,
+    z: specs.width / 2,
+  };
+  return pts.map((p, k) => {
+    const q = p.map((v, i) => Math.min(hi[axes[i]], Math.max(0, v))) as P;
+    pinned(ctx, `Point ${k} of '${id}'`, p, q, 'into the vehicle size');
+    return q;
+  });
 }
 
 /** Points further apart than DETAIL_TOL from the one before (and, closed, the last from the first). */
@@ -286,7 +305,7 @@ function solveEnd(ctx: Ctx, end: 'front' | 'rear'): EndSilhouette | undefined {
   const ys = type.crossSection.map((p) => p[1]);
 
   const side = (id: string, endV: number) =>
-    spanCurve(ctx, prefix + id, solveParamCurve(ctx, prefix + id).map(({ p }): Vec2 => [toD(p[0]), p[1]]), start, endV);
+    spanCurve(ctx, prefix + id, inBox(ctx, prefix + id, end, ['d', 'y'], solveParamCurve(ctx, prefix + id).map(({ p }): Vec2 => [toD(p[0]), p[1]])), start, endV);
   const sideTop = side('sideTop', Math.max(...ys));
   const sideBottom = side('sideBottom', Math.min(...ys));
 
@@ -298,10 +317,12 @@ function solveEnd(ctx: Ctx, end: 'front' | 'rear'): EndSilhouette | undefined {
       ctx.errors.push(`Curve '${id}': its height ${prefix}planY_${k} = ${y} is not on the cross-section.`);
       return { y, half: [] };
     }
-    return { y, half: spanCurve(ctx, id, solveParamCurve(ctx, id).map(({ p }): Vec2 => [toD(p[0]), Math.abs(p[2])]), start, hw) };
+    const half = inBox(ctx, id, end, ['d', 'z'], solveParamCurve(ctx, id).map(({ p }): Vec2 => [toD(p[0]), Math.abs(p[2])]));
+    return { y, half: spanCurve(ctx, id, half, start, hw) };
   }).sort((a, b) => a.y - b.y);
 
-  const outline = (id: string) => centredOutline(ctx, id, solveParamCurve(ctx, id).map(({ p }): Vec2 => [p[2], p[1]]));
+  const outline = (id: string) =>
+    centredOutline(ctx, id, inBox(ctx, id, end, ['z', 'y'], solveParamCurve(ctx, id).map(({ p }): Vec2 => [Math.abs(p[2]), p[1]])));
   const endOutline = outline(`${prefix}endOutline`);
   const sections = repeats(st, prefix, 'section').map((k) => {
     const id = `${prefix}section@${k}`;
@@ -363,13 +384,14 @@ export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPa
   if (ctx.errors.length) return { ok: false, errors: ctx.errors };
 
   // profile in (d, y); sharp indices follow the points that resolved
-  let pts = prof.map(({ p }): Vec2 => [xEnd - p[0], p[1]]);
+  let pts = inBox(ctx, 'profile', 'front', ['d', 'y'], prof.map(({ p }): Vec2 => [xEnd - p[0], p[1]]));
   const sharp = st.curves.profile.sharp.map((k) => prof.findIndex((q) => q.k === k)).filter((j) => j >= 0);
   const nProf = distinctCount(pts, true);
   if (nProf < 3) ctx.errors.push(`Curve 'profile' needs at least 3 distinct resolved points (has ${nProf}).`);
 
-  // path from z = 0 outward, ordered by z: clicks on both sides of the centre plane fold onto one half
-  rawPath.sort((a, b) => a[1] - b[1]);
+  // path from z = 0 outward, in trace order: reversed only when it was traced strictly inward (z falling all the way),
+  // so a path that runs back along the side at constant z keeps its order
+  if (rawPath.every((p, k) => k === 0 || p[1] < rawPath[k - 1][1])) rawPath.reverse();
   const nPath = distinctCount(rawPath);
   if (nPath < 2) ctx.errors.push(`Curve 'path' needs at least 2 distinct resolved points (has ${nPath}).`);
   if (ctx.errors.length) return { ok: false, errors: ctx.errors };
@@ -381,7 +403,7 @@ export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPa
   let minK = 0;
   pts.forEach((p, k) => (p[0] < pts[minK][0] ? (minK = k) : 0));
   const yFront = pts[minK][1];
-  const path = rawPath.map(([dd, z], k): Vec2 => {
+  const snapped = rawPath.map(([dd, z], k): Vec2 => {
     const e = envelopeD(shell, type, yFront, z);
     if (e === undefined) {
       ctx.errors.push(`Path point ${k} (z = ${z.toFixed(3)} m) misses the frozen silhouette at the bumper's height (y = ${yFront.toFixed(3)} m), so it cannot be snapped; trace the path inside the silhouette.`);
@@ -389,8 +411,9 @@ export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPa
     }
     return [e, z];
   });
+  const path = inBox(ctx, 'path', 'front', ['d', 'z'], snapped);
   const shift = path[0][0] - pts[minK][0];
-  pts = pts.map(([dd, y]): Vec2 => [dd + shift, y]);
+  pts = inBox(ctx, 'profile', 'front', ['d', 'y'], pts.map(([dd, y]): Vec2 => [dd + shift, y]));
 
   // A profile deeper than the path's tightest bend folds the swept surface over itself.
   const depth = Math.max(...pts.map((p) => p[0])) - pts[minK][0];
@@ -429,7 +452,7 @@ export function solveFrontPanel(d: TypeDraft, type: VehicleType): StageSolve<Pat
   const curves = keys.map((k) => {
     const id = `curve@${k}`;
     const c = st.curves[id];
-    const pts = solveCurve(ctx, c, c.constraint, shell).map(({ p }): Vec3 => [xEnd - p[0], p[1], Math.abs(p[2])]);
+    const pts = inBox(ctx, id, 'front', ['d', 'y', 'z'], solveCurve(ctx, c, c.constraint, shell).map(({ p }): Vec3 => [xEnd - p[0], p[1], Math.abs(p[2])]));
     if (pts.length >= 2 && distinctCount(pts) < 2) ctx.errors.push(`Curve '${id}' needs at least 2 distinct resolved points.`);
     if (pts.length && pts[0][2] > pts[pts.length - 1][2]) pts.reverse();
     if (pts.length) {

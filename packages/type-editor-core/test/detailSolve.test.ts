@@ -253,14 +253,17 @@ describe('solvers refuse output that would not validate or build', () => {
     expect(errors.some((e) => e.includes('start 7.5 exceeds the end section length 7.07'))).toBe(true);
   });
 
-  it('silhouette: a point above the roof is refused', () => {
+  it('silhouette: an interior point above the roof is clamped and the result validates (I1)', () => {
     const c = clicksFor('silhouette');
     const top = c.curves.find((x) => x.id === 'sideTop')!;
-    top.points = ([[0, 3.2], [0.5, 3.42], [1.2, 3.606], [2.2, 3.6]] as Vec2[]).map(([dd, y]) => ({
+    top.points = ([[0, 3.2], [0.5, 3.42], [1.2, 3.603], [2.2, 3.6]] as Vec2[]).map(([dd, y]) => ({
       obs: (['side', 'q34'] as const).map((k) => ({ photo: CAMS[k].image.key, px: CAMS[k].project([15 - dd, y, 0]) })),
     }));
-    const errors = errorsOf(solveSilhouette(draft({ silhouette: stage(c) }), gvb15g));
-    expect(errors.some((e) => e.includes('detail.silhouette.front.sideTop.2') && e.includes('exceeds specs.height'))).toBe(true);
+    const r = solveSilhouette(draft({ silhouette: stage(c) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.value.front.sideTop[2]).toEqual([expect.closeTo(1.2, 6), 3.6]);
+    expect(r.warnings.some((w) => w.includes("Point 2 of 'sideTop'") && w.includes('3.0 mm'))).toBe(true);
+    expect(validateType(withDetail({ silhouette: r.value, parts: [] })).ok).toBe(true);
   });
 
   it('bumper: a path point that misses the silhouette is refused, not left at its traced depth', () => {
@@ -283,12 +286,18 @@ describe('solvers refuse output that would not validate or build', () => {
     expect(errors.some((e) => e.includes("'path' needs at least 2 distinct"))).toBe(true);
   });
 
-  it('bumper: path clicks on both sides of the centre plane are ordered by z, not folded into a zig-zag', () => {
-    const mixed = TRUTH_BUMPER.path.map(([dd, z], k): Vec2 => [dd, k % 2 ? -z : z]);
-    const r = solveB(bumperWithPath([...mixed.filter((_, k) => k % 2), ...mixed.filter((_, k) => !(k % 2))]));
+  it('bumper: a path traced inward is reversed', () => {
+    const r = solveB(bumperWithPath([...TRUTH_BUMPER.path].reverse()));
     if (!r.ok) throw new Error(r.errors.join('; '));
-    expect(r.value.path.length).toBe(TRUTH_BUMPER.path.length);
     r.value.path.forEach((p, k) => expect(Math.hypot(p[0] - TRUTH_BUMPER.path[k][0], p[1] - TRUTH_BUMPER.path[k][1])).toBeLessThan(0.002));
+  });
+
+  it('bumper: a path that runs back along the side keeps its trace order (R16)', () => {
+    const last = TRUTH_BUMPER.path[TRUTH_BUMPER.path.length - 1];
+    const traced: Vec2[] = [...TRUTH_BUMPER.path, [last[0] + 0.1, last[1]], [last[0] + 0.2, last[1] - 0.02]];
+    const r = solveB(bumperWithPath(traced));
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.value.path.map((p) => p[1])).toEqual(traced.map((p) => expect.closeTo(p[1], 6)));
   });
 
   it('front panel: a curve with fewer than 2 distinct points is refused', () => {
@@ -299,12 +308,15 @@ describe('solvers refuse output that would not validate or build', () => {
     expect(errors.some((e) => e.includes(`'curve@${FOLD}' needs at least 2 distinct`))).toBe(true);
   });
 
-  it('front panel: a point above the roof is refused', () => {
+  it('front panel: a triangulated point above the roof is clamped and the result validates (I1)', () => {
     const f = clicksFor('frontPanel');
     const fold = f.curves[FOLD]; // free, triangulated from two photos
     fold.points[2] = { obs: (['front', 'q34'] as const).map((k) => ({ photo: CAMS[k].image.key, px: CAMS[k].project([15 - 0.3, 3.65, 0.1]) })) };
-    const errors = errorsOf(solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage(f) }), gvb15g));
-    expect(errors.some((e) => e.includes(`detail.parts.0.curves.${FOLD}.pts.2`) && e.includes('exceeds specs.height'))).toBe(true);
+    const r = solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage(f) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.value.curves[FOLD].pts[2][1]).toBe(3.6);
+    expect(r.warnings.some((w) => w.includes(`Point 2 of 'curve@${FOLD}'`))).toBe(true);
+    expect(validateType(withDetail({ silhouette: { front: TRUTH_SIL }, parts: [r.value] })).ok).toBe(true);
   });
 
   it('validates against the other stages\' frozen values (R11)', () => {
