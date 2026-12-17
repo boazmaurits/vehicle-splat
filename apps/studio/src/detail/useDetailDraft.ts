@@ -19,16 +19,18 @@ export function ensureDetail(d: TypeDraft, type: VehicleType): TypeDraft {
 }
 
 /**
- * The draft as Detail shape sees it: the plan 2 images (side, front, rear) come first in
- * `detail.photos` as `plan2` photos, using their Type editor calibrations. Never stored: the
+ * The draft as Detail shape sees it: the plan 2 images (side, front, and rear unless it is the
+ * same as the front) come first in `detail.photos` as `plan2` photos, using their Type editor
+ * calibrations and the stored real/Gemini choice (`plan2Sources`, default real). Never stored: the
  * stored draft keeps only the photos added in Detail shape. Returns `d` itself when it has no
  * detail or no plan 2 images.
  */
 export function withPlan2Photos(d: TypeDraft): TypeDraft {
   if (!d.detail) return d;
+  const sources = d.detail.plan2Sources ?? {};
   const plan2: DetailPhoto[] = PLAN2_VIEWS.flatMap((view) => {
-    const image = d.images[view];
-    return image ? [{ image, source: 'real' as const, calib: { kind: 'plan2' as const, view } }] : [];
+    const image = view === 'rear' && d.rearSameAsFront ? undefined : d.images[view];
+    return image ? [{ image, source: sources[view] ?? 'real', calib: { kind: 'plan2' as const, view } }] : [];
   });
   if (!plan2.length) return d;
   const keys = new Set(plan2.map((p) => p.image.key));

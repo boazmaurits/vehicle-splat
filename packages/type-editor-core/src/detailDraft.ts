@@ -42,6 +42,8 @@ export interface DetailDraft {
   photos: DetailPhoto[];
   stages: Partial<Record<StageId, StageState>>;
   skeletonKey: string;
+  /** Real or Gemini for the plan 2 images (shown as `plan2` photos); 'real' when absent. */
+  plan2Sources?: Partial<Record<'side' | 'front' | 'rear', DetailPhoto['source']>>;
 }
 
 function stableJson(v: unknown): string {
@@ -84,7 +86,8 @@ export type DetailAction =
   | { type: 'setParam'; stage: StageId; key: string; value: number | boolean }
   | { type: 'freeze'; stage: StageId; frozen: NonNullable<StageState['frozen']> }
   | { type: 'unfreeze'; stage: StageId } | { type: 'acknowledge'; stage: StageId }
-  | { type: 'syncSkeleton'; key: string };
+  | { type: 'syncSkeleton'; key: string }
+  | { type: 'setPlan2Source'; view: 'side' | 'front' | 'rear'; source: DetailPhoto['source'] };
 
 const emptyStage = (): StageState => ({ status: 'open', needsCheck: false, curves: {}, params: {} });
 
@@ -148,6 +151,9 @@ export function detailReducer(d: DetailDraft, a: DetailAction): DetailDraft {
       if (!st || !st.needsCheck) return d;
       return withStage(d, a.stage, (s) => ({ ...s, needsCheck: false }));
     }
+    case 'setPlan2Source':
+      if ((d.plan2Sources?.[a.view] ?? 'real') === a.source) return d;
+      return { ...d, plan2Sources: { ...d.plan2Sources, [a.view]: a.source } };
     case 'syncSkeleton': {
       if (a.key === d.skeletonKey) return d;
       const stages: DetailDraft['stages'] = {};

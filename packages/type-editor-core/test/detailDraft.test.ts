@@ -139,3 +139,15 @@ describe('stage templates', () => {
     ]);
   });
 });
+
+describe('plan 2 photo sources', () => {
+  it('setPlan2Source stores the source; real is the default', () => {
+    const d = newDetailDraft(type);
+    expect(detailReducer(d, { type: 'setPlan2Source', view: 'side', source: 'real' })).toBe(d);
+    const g = detailReducer(d, { type: 'setPlan2Source', view: 'side', source: 'gemini' });
+    expect(g.plan2Sources).toEqual({ side: 'gemini' });
+    expect(d.plan2Sources).toBeUndefined();
+    expect(detailReducer(g, { type: 'setPlan2Source', view: 'front', source: 'gemini' }).plan2Sources).toEqual({ side: 'gemini', front: 'gemini' });
+    expect(detailReducer(g, { type: 'setPlan2Source', view: 'side', source: 'real' }).plan2Sources).toEqual({ side: 'real' });
+  });
+});

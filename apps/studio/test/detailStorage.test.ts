@@ -4,6 +4,7 @@ import { presets, type VehicleType } from '@vs/vehicle-type';
 import { newDetailDraft, newDraft, skeletonKey, type DetailPhoto, type TypeDraft } from '@vs/type-editor-core';
 import { closeDb, exportDraftFile, getImage, importDraftFile, putImage } from '../src/storage';
 import { ensureDetail, withPlan2Photos } from '../src/detail/useDetailDraft';
+import { photoBadge } from '../src/detail/PhotoStrip';
 
 afterEach(async () => {
   closeDb();
@@ -95,5 +96,30 @@ describe('withPlan2Photos', () => {
   it('returns the draft itself when there are no plan 2 images', () => {
     const d = withDetail(newDraft('w', 'W'), [photo('own')]);
     expect(withPlan2Photos(d)).toBe(d);
+  });
+
+  it('uses the stored real/Gemini choice of a plan 2 image', () => {
+    const d = withDetail(newDraft('w', 'W'), []);
+    d.images = { side: ref('s'), front: ref('f') };
+    d.detail!.plan2Sources = { front: 'gemini' };
+    expect(withPlan2Photos(d).detail!.photos.map((p) => p.source)).toEqual(['real', 'gemini']);
+  });
+
+  it('skips the rear image when the rear is the same as the front', () => {
+    const d = withDetail(newDraft('w', 'W'), []);
+    d.images = { side: ref('s'), front: ref('f'), rear: ref('r') };
+    d.rearSameAsFront = true;
+    expect(withPlan2Photos(d).detail!.photos.map((p) => p.image.key)).toEqual(['s', 'f']);
+    d.rearSameAsFront = false;
+    expect(withPlan2Photos(d).detail!.photos.map((p) => p.image.key)).toEqual(['s', 'f', 'r']);
+  });
+});
+
+describe('photoBadge', () => {
+  it('counts only placed points that are still skeleton points', () => {
+    const ph: DetailPhoto = { image: ref('p'), source: 'real', calib: { kind: 'pairs', pairs: [
+      { pointId: 'a', px: [1, 1] }, { pointId: 'gone', px: [2, 2] }, { pointId: 'b', px: [3, 3] },
+    ] } };
+    expect(photoBadge(ph, { ok: false, error: 'too-few-points' }, new Set(['a', 'b', 'c'])).text).toBe('2/6 points');
   });
 });

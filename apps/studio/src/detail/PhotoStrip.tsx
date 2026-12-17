@@ -6,11 +6,12 @@ import { Tool } from '../editor/steps/shared';
 type Source = DetailPhoto['source'] | '';
 
 /** The short status badge of a photo's calibration: its RMS, or what is wrong. */
-export function photoBadge(photo: DetailPhoto, res: SolveResult | undefined): { text: string; ok: boolean } {
+/** `pointIds`: the current skeleton point ids; placed points no longer among them do not count. */
+export function photoBadge(photo: DetailPhoto, res: SolveResult | undefined, pointIds: ReadonlySet<string>): { text: string; ok: boolean } {
   if (photo.calib.kind === 'plan2') return res?.ok ? { text: 'Type editor calibration', ok: true } : { text: 'Not calibrated', ok: false };
   if (!res) return { text: 'Not calibrated', ok: false };
   if (res.ok) return { text: `RMS ${res.rms.toFixed(1)} px`, ok: true };
-  if (res.error === 'too-few-points') return { text: `${photo.calib.pairs.length}/6 points`, ok: false };
+  if (res.error === 'too-few-points') return { text: `${photo.calib.pairs.filter((q) => pointIds.has(q.pointId)).length}/6 points`, ok: false };
   if (res.error === 'high-error') return { text: `RMS ${(res.rms ?? NaN).toFixed(1)} px, too high`, ok: false };
   return { text: 'No camera', ok: false };
 }
@@ -19,8 +20,10 @@ export function photoBadge(photo: DetailPhoto, res: SolveResult | undefined): { 
  * The vehicle's photos: the plan 2 images first (calibrated in the Type editor), then the ones
  * added here. Adding asks whether the image is a real photo or a Gemini image.
  */
-export function PhotoStrip({ photos, cameras, selected, onSelect, dispatch }: {
+export function PhotoStrip({ photos, cameras, pointIds, selected, onSelect, dispatch }: {
   photos: DetailPhoto[];
+  /** The current skeleton point ids (see `photoBadge`). */
+  pointIds: ReadonlySet<string>;
   cameras: Map<string, SolveResult>;
   selected: string | null;
   onSelect: (key: string) => void;
@@ -36,12 +39,24 @@ export function PhotoStrip({ photos, cameras, selected, onSelect, dispatch }: {
       {photos.length ? (
         <ul className="ed-list">
           {photos.map((p) => {
-            const badge = photoBadge(p, cameras.get(p.image.key));
+            const badge = photoBadge(p, cameras.get(p.image.key), pointIds);
             return (
               <li key={p.image.key} className={p.image.key === selected ? 'active' : ''}>
                 <span>
                   <button className="link" onClick={() => onSelect(p.image.key)} data-testid={`photo-${p.image.key}`}>{p.image.name}</button>
-                  <span className="ed-muted"> · {p.calib.kind === 'plan2' ? `Type editor ${p.calib.view}` : p.source === 'real' ? 'Real' : 'Gemini'}</span>
+                  <span className="ed-muted"> · {p.calib.kind === 'plan2' ? `Type editor ${p.calib.view}, ` : ''}</span>
+                  {p.calib.kind === 'plan2' ? (
+                    <button
+                      className="link"
+                      title="Real photo or Gemini image (Gemini images weigh less)"
+                      data-testid={`plan2-source-${p.calib.view}`}
+                      onClick={() => p.calib.kind === 'plan2' && dispatch({ type: 'setPlan2Source', view: p.calib.view, source: p.source === 'real' ? 'gemini' : 'real' })}
+                    >
+                      {p.source === 'real' ? 'Real' : 'Gemini'}
+                    </button>
+                  ) : (
+                    <span className="ed-muted">{p.source === 'real' ? 'Real' : 'Gemini'}</span>
+                  )}
                 </span>
                 <span className={badge.ok ? 'ed-badge ok' : 'ed-badge warn'}>{badge.text}</span>
                 {p.calib.kind === 'pairs' && (

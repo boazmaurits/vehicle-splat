@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { skeletonPoints } from '@vs/type-editor-core';
 import { listDrafts, loadDraft } from '../storage';
 import { Live3D } from '../editor/Live3D';
 import { deriveSafe } from '../editor/useDraft';
@@ -77,6 +78,8 @@ export function DetailApp() {
   const photos = view?.detail?.photos ?? [];
   const photo = photos.find((p) => p.image.key === photoKey) ?? photos[0];
   const ready = !!(draft && view && type && derived);
+  // The same points `photoCameras` solves with.
+  const pointIds = useMemo(() => new Set(type ? skeletonPoints(type, !!type.detail?.silhouette).map((s) => s.id) : []), [type]);
 
   let body;
   if (!id || !draft) {
@@ -92,7 +95,7 @@ export function DetailApp() {
       </StepLayout>
     );
   } else {
-    const strip = <PhotoStrip photos={photos} cameras={cameras} selected={photo?.image.key ?? null} onSelect={setPhotoKey} dispatch={dispatch} />;
+    const strip = <PhotoStrip photos={photos} cameras={cameras} pointIds={pointIds} selected={photo?.image.key ?? null} onSelect={setPhotoKey} dispatch={dispatch} />;
     body = photo ? (
       <CalibratePhoto key={photo.image.key} photo={photo} result={cameras.get(photo.image.key)} type={type} dispatch={dispatch} header={strip} />
     ) : (
