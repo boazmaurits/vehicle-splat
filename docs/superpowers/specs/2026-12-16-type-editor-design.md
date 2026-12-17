@@ -208,7 +208,7 @@ apps/studio/src/editor/
 - Unit tests in `type-editor-core` for calibration (including a tilted image), derivation,
   inverse (`typeToGuides` then `draftToType` round-trips a preset within 1 mm), and checks.
 - An acceptance fixture: the pixel coordinates measured on 2026-12-16 from the 15G side image
-  (2576 px wide; no image in the repo, only numbers). `draftToType` must reproduce the committed 15G
+  (a 2576 px wide copy of the 2720 px original; no image in the repo, only numbers; the test asserts the exact derivation of these numbers plus the 15G structure, see plan 2 ledger). `draftToType` must reproduce the committed 15G
   **layout** within ±3 cm: section lengths, joint gap, door x/width/leaves, bogie x. Height,
   cross-section, nose and lamps are excluded; those are still estimates. The numbers below are image
   pixels; x runs left to right, and the front end is on the left:
