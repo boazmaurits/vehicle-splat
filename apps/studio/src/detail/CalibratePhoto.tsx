@@ -88,7 +88,7 @@ export function CalibratePhoto({ photo, result, type, dispatch, header }: {
           {rigError && <div className="ed-error">No overlay: the rig could not be built ({rigError}).</div>}
           {photo.calib.kind === 'pairs' && (
             <>
-              <p className="ed-note">Place at least 6 skeleton points; points off one plane (roof edge, far rail, other side) fix the camera best.</p>
+              <p className="ed-note">Place at least 6 skeleton points, not all on one side of the vehicle.</p>
               <ul className="ed-list" data-testid="calib-points">
                 {points.map((s) => {
                   const err = errs.get(s.id);

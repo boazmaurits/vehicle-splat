@@ -51,7 +51,16 @@ export function useDetailDraft(id: string | null) {
   const { draft, dispatch: edit, derived, loading, saveError } = useDraft(id);
   const latest = useRef<TypeDraft | null>(draft);
   latest.current = draft;
-  const type = derived?.ok ? derived.type : undefined;
+  // Calibration and tracing edits re-derive the type without changing it: keep the same object so the
+  // rig, its overlay edges and Live3D are not rebuilt on every pointer move.
+  const stable = useRef<{ json: string; type: VehicleType } | null>(null);
+  const type = useMemo(() => {
+    const t = derived?.ok ? derived.type : undefined;
+    if (!t) return undefined;
+    const json = JSON.stringify(t);
+    if (stable.current?.json !== json) stable.current = { json, type: t };
+    return stable.current.type;
+  }, [derived]);
 
   useEffect(() => {
     if (!draft || !type) return;
