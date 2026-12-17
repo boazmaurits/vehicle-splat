@@ -171,6 +171,40 @@ describe('detail parts', () => {
     expect(v.clone().applyMatrix4(part.matrixWorld).distanceTo(v.clone().applyMatrix4(body.matrixWorld))).toBeLessThan(1e-9);
   });
 
+  it('a single-section vehicle shapes both ends and its rear parts sit on the rear shell (I4)', () => {
+    const L = 12;
+    const bus: VehicleType = {
+      ...type,
+      specs: { ...type.specs, length: L },
+      sections: [{ ...type.sections[0], length: L, doors: [], runningGear: [{ kind: 'bogie', x: 3 }, { kind: 'bogie', x: -3 }] }],
+    };
+    expect(validateType(bus).ok).toBe(true);
+    const root = buildRig(bus);
+    const pos = mesh(root, 'shell_0').geometry.getAttribute('position');
+    const plain = mesh(buildRig({ ...bus, detail: { ...bus.detail!, parts: [] } }), 'shell_0').geometry.getAttribute('position');
+    const widthAt = (x: number) => {
+      let w = 0;
+      for (let k = 0; k < plain.count; k++) if (Math.abs(plain.getX(k) - x) < 1e-6 && Math.abs(plain.getY(k) - 1.5) < 0.3) w = Math.max(w, Math.abs(plain.getZ(k)));
+      return w;
+    };
+    // both extremes follow the silhouette (half-width 0.5 at d = 0 near y = 1.5), not the 1.2 m box
+    expect(widthAt(L / 2)).toBeGreaterThan(0.4);
+    expect(widthAt(L / 2)).toBeLessThan(0.6);
+    expect(widthAt(-L / 2)).toBeCloseTo(widthAt(L / 2), 5);
+    // the rear copies are on body_0, at the rear extreme, and the rear shell is recessed under them
+    for (const id of ['bumper', 'frontPanel']) {
+      const part = mesh(root, `part_${id}_rear`);
+      expect(part.parent!.name).toBe('body_0');
+      const box = new THREE.Box3().setFromBufferAttribute(part.geometry.getAttribute('position') as THREE.BufferAttribute);
+      expect(box.min.x).toBeCloseTo(-L / 2, 5);
+    }
+    let recessedRear = 0;
+    for (let k = 0; k < pos.count; k++) {
+      if (plain.getX(k) < -L / 2 + 0.3 && new THREE.Vector3().fromBufferAttribute(plain, k).distanceTo(new THREE.Vector3().fromBufferAttribute(pos, k)) > 0.02) recessedRear++;
+    }
+    expect(recessedRear).toBeGreaterThan(10);
+  });
+
   it('glb export contains parts', async () => {
     const gltf = await new GLTFLoader().parseAsync(await exportGlb(rig), '');
     const names: string[] = [];

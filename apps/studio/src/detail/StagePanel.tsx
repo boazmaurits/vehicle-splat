@@ -253,7 +253,7 @@ export function StagePanel({ stage, view, type, stageView, cameras, photo, dispa
   if (stage === 'silhouette') {
     for (const prefix of ends) {
       const end = prefix ? 'Rear' : 'Front';
-      num(`${prefix}start`, `${end} end region start`, prefix ? endRegionStart(type, type.sections.length - 1) : endRegionStart(type, 0));
+      num(`${prefix}start`, `${end} end region start`, prefix ? endRegionStart(type, type.sections.length - 1, 'rear') : endRegionStart(type, 0, 'front'));
       for (const k of repeatKeys('plan', prefix)) num(`${prefix}planY_${k}`, `${end} plan ${k} height`);
       for (const k of repeatKeys('section', prefix)) num(`${prefix}sectionD_${k}`, `${end} section ${k} depth`);
     }

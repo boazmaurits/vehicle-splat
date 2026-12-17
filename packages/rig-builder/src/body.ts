@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { sectionOffsets, type EndSilhouette, type NoseDef, type VehicleType } from '@vs/vehicle-type';
 import { loftRingParams, loftSection, sampleNose, type Aperture } from './loft';
-import { endOf, toBodyX } from './endLocal';
+import { endsOf, toBodyX } from './endLocal';
 import { halfWidthAt, silhouetteRingAt, silhouetteStations } from './silhouette';
 
 const FLOOR_THICKNESS = 0.05;
@@ -21,18 +21,33 @@ export function shellApertures(type: VehicleType, i: number): Aperture[] {
 
 /**
  * Floor slab, top at floorHeight. Plan outline is a rectangle (width - 2*inset wide) that, in a nose section,
- * tapers with the nose widthScale so it stays inside the narrowed shell.
+ * tapers with the nose widthScale so it stays inside the narrowed shell, and at each silhouette end follows its rings.
  */
 function floorGeometry(
   type: VehicleType,
   i: number,
   nose?: { atFront: boolean; def: NoseDef },
-  end?: { end: 'front' | 'rear'; sil: EndSilhouette },
+  ends: { end: 'front' | 'rear'; sil: EndSilhouette }[] = [],
   us: number[] = [],
 ): THREE.BufferGeometry {
   const section = type.sections[i];
   const hw = type.specs.width / 2 - FLOOR_SIDE_INSET;
   const half = section.length / 2 - FLOOR_END_INSET;
+  const extrude = (outline: [number, number][]) => {
+    const shape = new THREE.Shape(outline.map(([x, w]) => new THREE.Vector2(x, w)));
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: FLOOR_THICKNESS, bevelEnabled: false });
+    geo.rotateX(-Math.PI / 2); // (x, w, e) -> (x, e, -w)
+    geo.translate(0, type.specs.floorHeight - FLOOR_THICKNESS, 0);
+    return geo;
+  };
+  if (ends.length === 2) {
+    // a single-section vehicle: both ends follow their silhouette; the upper edge runs rear extreme -> front extreme
+    const edgeOf = (e: (typeof ends)[number]) => silhouetteFloorEdge(type, i, e.end, e.sil, hw, us);
+    const rear = ends.find((e) => e.end === 'rear')!, front = ends.find((e) => e.end === 'front')!;
+    const upper = [...edgeOf(rear).reverse(), ...edgeOf(front)];
+    return extrude([...upper, ...[...upper].reverse().map(([x, w]): [number, number] => [x, -w])]);
+  }
+  const end = ends[0];
   const sign = end ? (end.end === 'front' ? 1 : -1) : nose?.atFront ? 1 : -1;
   const noseLen = nose ? Math.min(nose.def.length, section.length) : 0;
   // (x, half-width) along the nose end, from the start of the nose to the extreme.
@@ -49,12 +64,7 @@ function floorGeometry(
   } else {
     edge.push([sign * half, hw]);
   }
-  const outline: [number, number][] = [[-sign * half, hw], ...edge, ...[...edge].reverse().map(([x, w]) => [x, -w] as [number, number]), [-sign * half, -hw]];
-  const shape = new THREE.Shape(outline.map(([x, w]) => new THREE.Vector2(x, w)));
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: FLOOR_THICKNESS, bevelEnabled: false });
-  geo.rotateX(-Math.PI / 2); // (x, w, e) -> (x, e, -w)
-  geo.translate(0, type.specs.floorHeight - FLOOR_THICKNESS, 0);
-  return geo;
+  return extrude([[-sign * half, hw], ...edge, ...[...edge].reverse().map(([x, w]) => [x, -w] as [number, number]), [-sign * half, -hw]]);
 }
 
 /**
@@ -87,9 +97,9 @@ export function buildBody(type: VehicleType, i: number): THREE.Group {
   const { floorHeight, width } = type.specs;
 
   // a silhouette replaces the nose (which is kept in the type for compatibility but ignored)
-  const end = endOf(type, i);
+  const silEnds = endsOf(type, i);
   const nose = !type.detail?.silhouette && section.nose && (i === 0 || i === last) ? { atFront: i === 0, def: section.nose } : undefined;
-  const ends = end && { [end.end]: end.sil };
+  const ends = silEnds.length ? Object.fromEntries(silEnds.map((e) => [e.end, e.sil])) as { front?: EndSilhouette; rear?: EndSilhouette } : undefined;
   const group = new THREE.Group();
   group.name = `body_${i}`;
   group.position.set(sectionOffsets(type)[i], 0, 0);
@@ -98,7 +108,7 @@ export function buildBody(type: VehicleType, i: number): THREE.Group {
   const shell = new THREE.Mesh(loftSection(type.crossSection, section.length, nose, 4, floorHeight, apertures, ends), shellMaterial());
   shell.name = `shell_${i}`;
 
-  const floor = new THREE.Mesh(floorGeometry(type, i, nose, end, ends ? loftRingParams(type.crossSection, apertures, ends) : []), floorMaterial());
+  const floor = new THREE.Mesh(floorGeometry(type, i, nose, silEnds, ends ? loftRingParams(type.crossSection, apertures, ends) : []), floorMaterial());
   floor.name = `floor_${i}`;
 
   group.add(shell, floor);

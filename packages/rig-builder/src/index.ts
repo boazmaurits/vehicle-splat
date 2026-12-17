@@ -8,4 +8,4 @@ export { addDetailParts, RECESS_GAP } from './detailParts';
 export { sweepGeometry } from './sweep';
 export { patchGeometry } from './patch';
 export { silhouetteRing, silhouetteRingAt, arcParams, halfWidthAt } from './silhouette';
-export { endOf, toBodyX } from './endLocal';
+export { endsOf, toBodyX } from './endLocal';

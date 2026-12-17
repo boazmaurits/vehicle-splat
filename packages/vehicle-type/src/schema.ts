@@ -58,16 +58,26 @@ export interface VehicleType {
   detail?: VehicleDetail;
 }
 
-/** d where the end region of section i starts: the silhouette start, else the nose length; undefined if none. */
-export function endRegionStart(type: VehicleType, i: number): number | undefined {
+/**
+ * d where the end region at `end` of section i starts: the silhouette start (front on section 0, rear on the last
+ * section, so a single-section vehicle has both), else the nose length (a nose is at the front of section 0, else at
+ * the rear); undefined if none. `end` defaults to the front for section 0, else the rear.
+ */
+export function endRegionStart(type: VehicleType, i: number, end: 'front' | 'rear' = i === 0 ? 'front' : 'rear'): number | undefined {
   const sil = type.detail?.silhouette;
   const last = type.sections.length - 1;
   if (sil) {
-    if (i === 0) return sil.front.start;
-    if (i === last) return (sil.rear ?? sil.front).start;
-    return undefined;
+    if (end === 'front') return i === 0 ? sil.front.start : undefined;
+    return i === last ? (sil.rear ?? sil.front).start : undefined;
   }
-  return type.sections[i]?.nose?.length;
+  return end === (i === 0 ? 'front' : 'rear') ? type.sections[i]?.nose?.length : undefined;
+}
+
+/** The ends of section i that have an end region: silhouette ends (both on a single section), else its nose end. */
+export function regionEnds(type: VehicleType, i: number): ('front' | 'rear')[] {
+  const last = type.sections.length - 1;
+  if (type.detail?.silhouette) return [...(i === 0 ? ['front' as const] : []), ...(i === last ? ['rear' as const] : [])];
+  return type.sections[i]?.nose ? [i === 0 ? 'front' : 'rear'] : [];
 }
 
 const ascending = (pts: number[]) => pts.every((v, k) => k === 0 || v >= pts[k - 1]);
@@ -138,11 +148,10 @@ export const VehicleTypeSchema = z
         if (Math.abs(d.x) + d.width / 2 > s.length / 2 + 1e-9) {
           issue(['sections', i, 'doors', j], `door '${d.id}' extends outside the section`);
         }
-        const regionStart = endRegionStart(t as VehicleType, i);
-        if (regionStart !== undefined && (s.nose || t.detail?.silhouette)) {
-          // nose / end region is at the front of section 0 (also for a single-section vehicle), else at the rear of the last section
-          const front = i === 0;
-          const edge = front ? d.x + d.width / 2 : -(d.x - d.width / 2);
+        for (const end of regionEnds(t as VehicleType, i)) {
+          const regionStart = endRegionStart(t as VehicleType, i, end);
+          if (regionStart === undefined) continue;
+          const edge = end === 'front' ? d.x + d.width / 2 : -(d.x - d.width / 2);
           if (edge > s.length / 2 - regionStart + 1e-9) {
             issue(['sections', i, 'doors', j], `door '${d.id}' overlaps the ${t.detail?.silhouette ? 'end region' : 'nose taper'}`);
           }

@@ -7,13 +7,14 @@ export function toBodyX(type: VehicleType, i: number, end: 'front' | 'rear', d: 
 }
 
 /**
- * The silhouette end on section i: the front end on section 0 (also for a single-section vehicle), the rear end on
- * the last section. The rear mirrors the front when `rear` is absent. Undefined without a silhouette.
+ * The silhouette ends on section i: the front end on section 0, the rear end on the last section (both on a
+ * single-section vehicle). The rear mirrors the front when `rear` is absent. Empty without a silhouette.
  */
-export function endOf(type: VehicleType, i: number): { end: 'front' | 'rear'; sil: EndSilhouette } | undefined {
+export function endsOf(type: VehicleType, i: number): { end: 'front' | 'rear'; sil: EndSilhouette }[] {
   const sil = type.detail?.silhouette;
-  if (!sil) return undefined;
-  if (i === 0) return { end: 'front', sil: sil.front };
-  if (i === type.sections.length - 1) return { end: 'rear', sil: sil.rear ?? sil.front };
-  return undefined;
+  if (!sil) return [];
+  const out: { end: 'front' | 'rear'; sil: EndSilhouette }[] = [];
+  if (i === 0) out.push({ end: 'front', sil: sil.front });
+  if (i === type.sections.length - 1) out.push({ end: 'rear', sil: sil.rear ?? sil.front });
+  return out;
 }

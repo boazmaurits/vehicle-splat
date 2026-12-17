@@ -299,7 +299,7 @@ function solveEnd(ctx: Ctx, end: 'front' | 'rear'): EndSilhouette | undefined {
   if (ctx.errors.length > n0) return undefined;
 
   const i = end === 'front' ? 0 : type.sections.length - 1;
-  const start = num(st.params[`${prefix}start`]) ?? endRegionStart(type, i);
+  const start = num(st.params[`${prefix}start`]) ?? endRegionStart(type, i, end);
   if (start === undefined || !(start > 0)) {
     ctx.errors.push(`Set the ${end} end region start ('${prefix}start').`);
     return undefined;

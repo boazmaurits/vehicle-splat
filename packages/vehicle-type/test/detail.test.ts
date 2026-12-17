@@ -68,6 +68,29 @@ describe('detail', () => {
     expect(endRegionStart(gvb15g, 1)).toBeUndefined();
   });
 
+  it('a single-section vehicle has an end region at both ends (I4)', () => {
+    const L = 12;
+    const cab = gvb15g.sections[0];
+    const door = (x: number) => ({ id: `d${x}`, side: 'R' as const, x, width: 1.2, height: 2.0, leaves: 2 as const });
+    const bus = (doors: ReturnType<typeof door>[], rear?: EndSilhouette): VehicleType => ({
+      ...gvb15g,
+      specs: { ...gvb15g.specs, length: L },
+      sections: [{ ...cab, length: L, doors, runningGear: [] }],
+      detail: { silhouette: { front: silhouette(), ...(rear ? { rear } : {}) }, parts: [] },
+    });
+    expect(issues(bus([door(0)]))).toEqual([]);
+    // a door in the rear end region overlaps it, as one in the front region does
+    expect(issues(bus([door(-L / 2 + 1)])).some((x) => x.message.includes('overlaps the end region'))).toBe(true);
+    expect(issues(bus([door(L / 2 - 1)])).some((x) => x.message.includes('overlaps the end region'))).toBe(true);
+    expect(endRegionStart(bus([]), 0, 'front')).toBe(NOSE);
+    expect(endRegionStart(bus([], silhouette(1.5)), 0, 'rear')).toBe(1.5);
+    expect(endRegionStart(bus([]), 0, 'rear')).toBe(NOSE);
+    expect(endRegionStart(bus([]), 0)).toBe(NOSE);
+    // without a silhouette the nose stays where it was: the front of section 0, the rear of the last
+    expect(endRegionStart(gvb15g, 0, 'rear')).toBeUndefined();
+    expect(endRegionStart(gvb15g, gvb15g.sections.length - 1, 'rear')).toBe(gvb15g.sections[gvb15g.sections.length - 1].nose!.length);
+  });
+
   it('start must not exceed the end section length', () => {
     const i = issues(withDetail({ silhouette: { front: silhouette(gvb15g.sections[0].length + 0.5) }, parts: [] }));
     expect(i.some((x) => x.path === 'detail.silhouette.front.start')).toBe(true);
