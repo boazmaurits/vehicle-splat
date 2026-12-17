@@ -1,7 +1,10 @@
 import type * as THREE from 'three';
 import { halfWidthAt } from '@vs/rig-builder';
 import {
+  DETAIL_TOL,
   endRegionStart,
+  validateType,
+  type DetailPartDef,
   type DetailSilhouette,
   type EndSilhouette,
   type PatchPartDef,
@@ -60,10 +63,11 @@ export type StageSolve<T> =
 
 /** Default front panel thickness (m). */
 export const PANEL_THICKNESS = 0.004;
-/** A pin that moves a point further than this (m) is reported in `warnings`. */
-const PIN_WARN_M = 0.01;
+/** A side or plan curve that stops further than this (m) short of start is extended; a nearer last point is moved. */
+const EXTEND_M = 0.01;
 const MIN_PANEL_CURVES = 3;
 const cm = (m: number) => `${(m * 100).toFixed(1)} cm`;
+const mm = (m: number) => `${(m * 1000).toFixed(1)} mm`;
 
 /** Split `rear:plan@2` into its prefix, name and key. */
 function parseId(id: string): { prefix: string; name: string; key?: string } {
@@ -187,9 +191,31 @@ function solveParamCurve(ctx: Ctx, id: string, surface?: THREE.Object3D): { p: V
   return solveCurve(ctx, ctx.stage.curves[id], c, surface);
 }
 
+/** Every pin that moves a point further than DETAIL_TOL is reported (R2). */
 function pinned(ctx: Ctx, what: string, from: Vec2, to: Vec2, why: string) {
   const m = Math.hypot(from[0] - to[0], from[1] - to[1]);
-  if (m > PIN_WARN_M) ctx.warnings.push(`${what} was moved ${cm(m)} ${why}.`);
+  if (m > DETAIL_TOL) ctx.warnings.push(`${what} was moved ${mm(m)} ${why}.`);
+}
+
+/** Points further apart than DETAIL_TOL from the one before (and, closed, the last from the first). */
+function distinctCount(pts: readonly (readonly number[])[], closed = false): number {
+  const far = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map((v, i) => v - b[i])) > DETAIL_TOL;
+  const kept: (readonly number[])[] = [];
+  for (const p of pts) if (!kept.length || far(p, kept[kept.length - 1])) kept.push(p);
+  if (closed && kept.length > 1 && !far(kept[0], kept[kept.length - 1])) kept.pop();
+  return kept.length;
+}
+
+/**
+ * Validate a solved stage value as derive would attach it: `type.detail` from this value and the last frozen value of
+ * every other stage (R11). Each issue becomes an error, so a value that would not validate is never `ok`.
+ */
+function checkCandidate(ctx: Ctx, d: TypeDraft, stage: SolvedStage, value: { silhouette?: DetailSilhouette; part?: DetailPartDef }, what: string) {
+  const others = Object.entries(d.detail?.stages ?? {}).filter(([id]) => id !== stage).map(([, st]) => st?.frozen);
+  const silhouette = value.silhouette ?? others.find((f) => f?.silhouette)?.silhouette;
+  const parts = [...others.flatMap((f) => f?.parts ?? []), ...(value.part ? [value.part] : [])];
+  const r = validateType({ ...ctx.type, detail: { ...(silhouette ? { silhouette } : {}), parts } });
+  if (!r.ok) for (const i of r.issues) ctx.errors.push(`The solved ${what} does not validate: ${i.path}: ${i.message}.`);
 }
 
 /**
@@ -214,7 +240,7 @@ function spanCurve(ctx: Ctx, id: string, raw: Vec2[], start: number, endV: numbe
   pts[0] = [0, first[1]];
   pinned(ctx, `The first point of '${id}'`, first, pts[0], 'to the vehicle end (d = 0)');
   const last = pts[pts.length - 1];
-  if (start - last[0] > PIN_WARN_M) {
+  if (start - last[0] > EXTEND_M) {
     pts.push([start, endV]);
     ctx.warnings.push(`'${id}' stops ${cm(start - last[0])} short of the end region start; it was extended to meet the cross-section.`);
   } else {
@@ -294,7 +320,10 @@ export function solveSilhouette(d: TypeDraft, type: VehicleType): StageSolve<Det
   const front = solveEnd(ctx, 'front');
   const rear = st.params.rearSameAsFront === false ? solveEnd(ctx, 'rear') : undefined;
   if (ctx.errors.length || !front) return { ok: false, errors: ctx.errors };
-  return { ok: true, value: rear ? { front, rear } : { front }, unresolved: ctx.unresolved, warnings: ctx.warnings };
+  const value: DetailSilhouette = rear ? { front, rear } : { front };
+  checkCandidate(ctx, d, 'silhouette', { silhouette: value }, 'silhouette');
+  if (ctx.errors.length) return { ok: false, errors: ctx.errors };
+  return { ok: true, value, unresolved: ctx.unresolved, warnings: ctx.warnings };
 }
 
 // ---------- parts ----------
@@ -331,15 +360,19 @@ export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPa
   const xEnd = endX(type, 'front');
   const prof = solveParamCurve(ctx, 'profile');
   const rawPath = solveParamCurve(ctx, 'path').map(({ p }): Vec2 => [xEnd - p[0], Math.abs(p[2])]);
-  if (prof.length < 3) ctx.errors.push(`Curve 'profile' needs at least 3 resolved points (has ${prof.length}).`);
   if (ctx.errors.length) return { ok: false, errors: ctx.errors };
 
   // profile in (d, y); sharp indices follow the points that resolved
   let pts = prof.map(({ p }): Vec2 => [xEnd - p[0], p[1]]);
   const sharp = st.curves.profile.sharp.map((k) => prof.findIndex((q) => q.k === k)).filter((j) => j >= 0);
+  const nProf = distinctCount(pts, true);
+  if (nProf < 3) ctx.errors.push(`Curve 'profile' needs at least 3 distinct resolved points (has ${nProf}).`);
 
-  // path from z = 0 outward
-  if (rawPath[0][1] > rawPath[rawPath.length - 1][1]) rawPath.reverse();
+  // path from z = 0 outward, ordered by z: clicks on both sides of the centre plane fold onto one half
+  rawPath.sort((a, b) => a[1] - b[1]);
+  const nPath = distinctCount(rawPath);
+  if (nPath < 2) ctx.errors.push(`Curve 'path' needs at least 2 distinct resolved points (has ${nPath}).`);
+  if (ctx.errors.length) return { ok: false, errors: ctx.errors };
   const z0 = rawPath[0];
   rawPath[0] = [z0[0], 0];
   pinned(ctx, "The first point of 'path'", z0, rawPath[0], 'to the centre plane');
@@ -351,7 +384,7 @@ export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPa
   const path = rawPath.map(([dd, z], k): Vec2 => {
     const e = envelopeD(shell, type, yFront, z);
     if (e === undefined) {
-      ctx.warnings.push(`Path point ${k} (z = ${z.toFixed(3)} m) is outside the silhouette at the bumper's height; it was not snapped.`);
+      ctx.errors.push(`Path point ${k} (z = ${z.toFixed(3)} m) misses the frozen silhouette at the bumper's height (y = ${yFront.toFixed(3)} m), so it cannot be snapped; trace the path inside the silhouette.`);
       return [dd, z];
     }
     return [e, z];
@@ -368,9 +401,12 @@ export function solveBumper(d: TypeDraft, type: VehicleType): StageSolve<SweepPa
     ctx.warnings.push(`The path bends tighter (radius ${cm(minR)}) than the profile is deep (${cm(depth)}); the bumper may fold over itself there.`);
   }
 
+  const value: SweepPartDef = { id: 'bumper', kind: 'bumper', end: 'front', rearCopy: rearCopy(st), profile: { pts, sharp }, path };
+  if (!ctx.errors.length) checkCandidate(ctx, d, 'bumper', { part: value }, 'bumper');
+  if (ctx.errors.length) return { ok: false, errors: ctx.errors };
   return {
     ok: true,
-    value: { id: 'bumper', kind: 'bumper', end: 'front', rearCopy: rearCopy(st), profile: { pts, sharp }, path },
+    value,
     unresolved: ctx.unresolved,
     warnings: ctx.warnings,
   };
@@ -394,6 +430,7 @@ export function solveFrontPanel(d: TypeDraft, type: VehicleType): StageSolve<Pat
     const id = `curve@${k}`;
     const c = st.curves[id];
     const pts = solveCurve(ctx, c, c.constraint, shell).map(({ p }): Vec3 => [xEnd - p[0], p[1], Math.abs(p[2])]);
+    if (pts.length >= 2 && distinctCount(pts) < 2) ctx.errors.push(`Curve '${id}' needs at least 2 distinct resolved points.`);
     if (pts.length && pts[0][2] > pts[pts.length - 1][2]) pts.reverse();
     if (pts.length) {
       const was = pts[0];
@@ -404,9 +441,12 @@ export function solveFrontPanel(d: TypeDraft, type: VehicleType): StageSolve<Pat
   });
   if (ctx.errors.length) return { ok: false, errors: ctx.errors };
   const thickness = num(st.params.thickness) ?? PANEL_THICKNESS;
+  const value: PatchPartDef = { id: 'frontPanel', kind: 'frontPanel', end: 'front', rearCopy: rearCopy(st), curves, thickness };
+  checkCandidate(ctx, d, 'frontPanel', { part: value }, 'front panel');
+  if (ctx.errors.length) return { ok: false, errors: ctx.errors };
   return {
     ok: true,
-    value: { id: 'frontPanel', kind: 'frontPanel', end: 'front', rearCopy: rearCopy(st), curves, thickness },
+    value,
     unresolved: ctx.unresolved,
     warnings: ctx.warnings,
   };

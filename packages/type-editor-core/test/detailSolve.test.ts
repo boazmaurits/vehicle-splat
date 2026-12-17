@@ -74,6 +74,7 @@ describe('stage solvers on a synthetic 15G front', () => {
     for (const [a, b] of [[s.sideTop, TRUTH_SIL.sideTop], [s.sideBottom, TRUTH_SIL.sideBottom], [s.endOutline, TRUTH_SIL.endOutline]]) {
       for (const p of v3(a)) expect(distToPolyline(p, v3(b))).toBeLessThan(0.002);
     }
+    expect(validateType(withDetail({ silhouette: r.value, parts: [] })).ok).toBe(true);
   });
 
   it('bumper from synthetic clicks matches truth and touches the envelope', () => {
@@ -93,6 +94,7 @@ describe('stage solvers on a synthetic 15G front', () => {
     // the bumper's front line (its min-d profile point swept along the path) lies on the frozen envelope
     const shell = shellOf(sil.value);
     for (const [dd, z] of b.path) expect(Math.abs(dd - rayD(shell, PATH_Y, z))).toBeLessThan(0.002);
+    expect(validateType(withDetail({ silhouette: sil.value, parts: [b] })).ok).toBe(true);
   });
 
   it('bumper snap ignores the traced depth and warns about a bend tighter than the profile', () => {
@@ -123,6 +125,7 @@ describe('stage solvers on a synthetic 15G front', () => {
     });
     // the fold, triangulated from two photos, also lies on the envelope
     for (const q of p.curves[FOLD].pts) expect(distToPolyline(q, TRUTH_PANEL.curves[FOLD].pts)).toBeLessThan(0.002);
+    expect(validateType(withDetail({ silhouette: { front: TRUTH_SIL }, parts: [p] })).ok).toBe(true);
   });
 
   it('missing required curves block solving', () => {
@@ -180,7 +183,7 @@ describe('pins and the rear', () => {
     return c;
   };
 
-  it('pins the silhouette to the cross-section and reports pins over 1 cm', () => {
+  it('pins the silhouette to the cross-section and reports the pins', () => {
     // ends 3 cm under the roof, and starts 2 cm past the extreme
     const r = solveSilhouette(draft({ silhouette: stage(sideTopFrom([[-0.02, 3.2], [0.5, 3.42], [1.2, 3.55], [2.2, 3.57]])) }), gvb15g);
     if (!r.ok) throw new Error(r.errors.join('; '));
@@ -190,6 +193,14 @@ describe('pins and the rear', () => {
     expect(r.warnings).toHaveLength(2);
     expect(r.warnings.every((w) => w.includes("'sideTop'"))).toBe(true);
     expect(validateType(withDetail({ silhouette: r.value, parts: [] })).ok).toBe(true);
+  });
+
+  it('reports a pin of a few mm (over DETAIL_TOL)', () => {
+    // the last point 3 mm under the roof: pinned to it, and reported
+    const r = solveSilhouette(draft({ silhouette: stage(sideTopFrom([[0, 3.2], [0.5, 3.42], [1.2, 3.55], [2.2, 3.597]])) }), gvb15g);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.value.front.sideTop.at(-1)).toEqual([2.2, 3.6]);
+    expect(r.warnings).toEqual([expect.stringMatching(/^The last point of 'sideTop' was moved 3\.\d mm/)]);
   });
 
   it('extends a curve that stops short of start', () => {
@@ -217,6 +228,91 @@ describe('pins and the rear', () => {
     const r2 = solveSilhouette(draft({ silhouette: stage({ curves: f.curves, params: { ...f.params, rearSameAsFront: false } }) }), gvb15g);
     expect(r2.ok).toBe(false);
     if (!r2.ok) expect(r2.errors.some((e) => e.includes('rear:sideTop'))).toBe(true);
+  });
+});
+
+describe('solvers refuse output that would not validate or build', () => {
+  /** Bumper clicks with the path traced through these (d, z) points, seen by the front and 3/4 photos. */
+  const bumperWithPath = (pts: Vec2[]) => {
+    const c = clicksFor('bumper');
+    c.curves.find((x) => x.id === 'path')!.points = pts.map(([dd, z]) => ({
+      obs: (['front', 'q34'] as const).map((k) => ({ photo: CAMS[k].image.key, px: CAMS[k].project([15 - dd, PATH_Y, z]) })),
+    }));
+    return c;
+  };
+  const solveB = (c: Clicks) => solveBumper(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), bumper: stage(c) }), gvb15g);
+  const errorsOf = (r: { ok: boolean; errors?: string[] }) => {
+    expect(r.ok).toBe(false);
+    return r.errors ?? [];
+  };
+
+  it('silhouette: a start beyond the end section is refused', () => {
+    const c = clicksFor('silhouette');
+    c.params.start = 7.5; // the 15G cab is 7.07 m long
+    const errors = errorsOf(solveSilhouette(draft({ silhouette: stage(c) }), gvb15g));
+    expect(errors.some((e) => e.includes('start 7.5 exceeds the end section length 7.07'))).toBe(true);
+  });
+
+  it('silhouette: a point above the roof is refused', () => {
+    const c = clicksFor('silhouette');
+    const top = c.curves.find((x) => x.id === 'sideTop')!;
+    top.points = ([[0, 3.2], [0.5, 3.42], [1.2, 3.606], [2.2, 3.6]] as Vec2[]).map(([dd, y]) => ({
+      obs: (['side', 'q34'] as const).map((k) => ({ photo: CAMS[k].image.key, px: CAMS[k].project([15 - dd, y, 0]) })),
+    }));
+    const errors = errorsOf(solveSilhouette(draft({ silhouette: stage(c) }), gvb15g));
+    expect(errors.some((e) => e.includes('detail.silhouette.front.sideTop.2') && e.includes('exceeds specs.height'))).toBe(true);
+  });
+
+  it('bumper: a path point that misses the silhouette is refused, not left at its traced depth', () => {
+    const errors = errorsOf(solveB(bumperWithPath([...TRUTH_BUMPER.path, [1.0, 1.3]]))); // z = 1.3 is past W/2 = 1.2
+    expect(errors.some((e) => e.includes('misses the frozen silhouette') && e.includes('z = 1.300'))).toBe(true);
+  });
+
+  it('bumper: a profile with fewer than 3 distinct points is refused', () => {
+    const c = clicksFor('bumper');
+    const prof = c.curves.find((x) => x.id === 'profile')!;
+    prof.points = [prof.points[0], prof.points[1], prof.points[1]];
+    prof.sharp = [];
+    const errors = errorsOf(solveB(c));
+    expect(errors.some((e) => e.includes("'profile' needs at least 3 distinct"))).toBe(true);
+  });
+
+  it('bumper: a path with fewer than 2 distinct points is refused', () => {
+    const p = TRUTH_BUMPER.path[0];
+    const errors = errorsOf(solveB(bumperWithPath([p, p])));
+    expect(errors.some((e) => e.includes("'path' needs at least 2 distinct"))).toBe(true);
+  });
+
+  it('bumper: path clicks on both sides of the centre plane are ordered by z, not folded into a zig-zag', () => {
+    const mixed = TRUTH_BUMPER.path.map(([dd, z], k): Vec2 => [dd, k % 2 ? -z : z]);
+    const r = solveB(bumperWithPath([...mixed.filter((_, k) => k % 2), ...mixed.filter((_, k) => !(k % 2))]));
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.value.path.length).toBe(TRUTH_BUMPER.path.length);
+    r.value.path.forEach((p, k) => expect(Math.hypot(p[0] - TRUTH_BUMPER.path[k][0], p[1] - TRUTH_BUMPER.path[k][1])).toBeLessThan(0.002));
+  });
+
+  it('front panel: a curve with fewer than 2 distinct points is refused', () => {
+    const f = clicksFor('frontPanel');
+    const fold = f.curves[FOLD];
+    fold.points = [fold.points[0], fold.points[0], fold.points[0]];
+    const errors = errorsOf(solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage(f) }), gvb15g));
+    expect(errors.some((e) => e.includes(`'curve@${FOLD}' needs at least 2 distinct`))).toBe(true);
+  });
+
+  it('front panel: a point above the roof is refused', () => {
+    const f = clicksFor('frontPanel');
+    const fold = f.curves[FOLD]; // free, triangulated from two photos
+    fold.points[2] = { obs: (['front', 'q34'] as const).map((k) => ({ photo: CAMS[k].image.key, px: CAMS[k].project([15 - 0.3, 3.65, 0.1]) })) };
+    const errors = errorsOf(solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), frontPanel: stage(f) }), gvb15g));
+    expect(errors.some((e) => e.includes(`detail.parts.0.curves.${FOLD}.pts.2`) && e.includes('exceeds specs.height'))).toBe(true);
+  });
+
+  it('validates against the other stages\' frozen values (R11)', () => {
+    // a frozen bumper with the same part id as the panel: the panel solve sees the duplicate
+    const f = clicksFor('frontPanel');
+    const clash: StageState = { status: 'frozen', needsCheck: false, curves: {}, params: {}, frozen: { parts: [{ ...TRUTH_BUMPER, id: 'frontPanel' }] } };
+    const errors = errorsOf(solveFrontPanel(draft({ silhouette: frozenSil({ front: TRUTH_SIL }), bumper: clash, frontPanel: stage(f) }), gvb15g));
+    expect(errors.some((e) => e.includes("duplicate part id 'frontPanel'"))).toBe(true);
   });
 });
 
