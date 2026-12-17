@@ -15,6 +15,7 @@ const defaultWorker = () => new Worker(new URL('./segmentWorker.ts', import.meta
 export function useSegmenter(opts?: { createWorker?: () => Worker }): { state: SegmenterState; suggest(image: Blob, click: Px): Promise<Px[] | null> } {
   const [state, setState] = useState<SegmenterState>({ status: 'idle' });
   const worker = useRef<Worker | null>(null);
+  const nextId = useRef(1);
   const ready = useRef<Promise<Worker> | null>(null);
   const createWorker = useRef(opts?.createWorker ?? defaultWorker);
   createWorker.current = opts?.createWorker ?? defaultWorker;
@@ -44,17 +45,19 @@ export function useSegmenter(opts?: { createWorker?: () => Worker }): { state: S
   const suggest = useCallback(async (image: Blob, click: Px): Promise<Px[] | null> => {
     try {
       const w = await ensure();
+      const id = nextId.current++;
       const res = await new Promise<{ mask: Uint8Array; width: number; height: number }>((resolve, reject) => {
         const onMessage = (e: MessageEvent) => {
           const m = e.data;
-          if (m?.type === 'mask') { cleanup(); resolve(m); }
-          else if (m?.type === 'error') { cleanup(); reject(new Error(String(m.error))); }
+          if (m?.id !== id) return; // another request's reply
+          if (m.type === 'mask') { cleanup(); resolve(m); }
+          else if (m.type === 'error') { cleanup(); reject(new Error(String(m.error))); }
         };
         const onError = () => { cleanup(); reject(new Error('segmentation worker failed')); };
         const cleanup = () => { w.removeEventListener('message', onMessage); w.removeEventListener('error', onError); };
         w.addEventListener('message', onMessage);
         w.addEventListener('error', onError);
-        w.postMessage({ type: 'segment', image, point: click });
+        w.postMessage({ type: 'segment', id, image, point: click });
       });
       const contour = simplify(maskContour(res.mask, res.width, res.height), SIMPLIFY_TOL_PX);
       return contour.length >= 3 ? contour : null;

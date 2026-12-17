@@ -92,7 +92,7 @@ describe('useSegmenter', () => {
     const mask = rectMask(20, 15, [[3, 2, 13, 9]]);
     const h = await harness(() => new FakeWorker((msg, w) => {
       if (msg.type === 'load') { w.reply({ type: 'progress', progress: 40 }); w.reply({ type: 'ready' }); }
-      if (msg.type === 'segment') w.reply({ type: 'mask', mask, width: 20, height: 15 });
+      if (msg.type === 'segment') w.reply({ type: 'mask', id: msg.id, mask, width: 20, height: 15 });
     }) as unknown as Worker);
     let r: Px[] | null | undefined;
     await act(async () => { r = await h.api.suggest(new Blob(['x']), [5, 5]); });
@@ -103,11 +103,32 @@ describe('useSegmenter', () => {
   it('a segment error resolves null without disabling the segmenter', async () => {
     const h = await harness(() => new FakeWorker((msg, w) => {
       if (msg.type === 'load') w.reply({ type: 'ready' });
-      if (msg.type === 'segment') w.reply({ type: 'error', error: 'bad image' });
+      if (msg.type === 'segment') w.reply({ type: 'error', id: msg.id, error: 'bad image' });
     }) as unknown as Worker);
     let r: Px[] | null | undefined;
     await act(async () => { r = await h.api.suggest(new Blob(['x']), [5, 5]); });
     expect(r).toBeNull();
     expect(h.api.state.status).toBe('ready');
+  });
+
+  it('overlapping suggest calls each get their own mask, whatever the reply order', async () => {
+    const pending: any[] = [];
+    const h = await harness(() => new FakeWorker((msg, w) => {
+      if (msg.type === 'load') w.reply({ type: 'ready' });
+      if (msg.type === 'segment') pending.push({ msg, w });
+    }) as unknown as Worker);
+    let r1: Px[] | null | undefined, r2: Px[] | null | undefined;
+    await act(async () => {
+      const p1 = h.api.suggest(new Blob(['a']), [1, 1]).then(r => { r1 = r; });
+      const p2 = h.api.suggest(new Blob(['b']), [2, 2]).then(r => { r2 = r; });
+      await new Promise(r => setTimeout(r, 0));
+      expect(pending.length).toBe(2);
+      const reply = (p: any, rect: [number, number, number, number]) => p.w.reply({ type: 'mask', id: p.msg.id, mask: rectMask(20, 15, [rect]), width: 20, height: 15 });
+      reply(pending[1], [10, 5, 15, 10]); // second request answered first
+      reply(pending[0], [3, 2, 13, 9]);
+      await Promise.all([p1, p2]);
+    });
+    expect(sorted(r1!)).toEqual(sorted([[3, 2], [13, 2], [13, 9], [3, 9]]));
+    expect(sorted(r2!)).toEqual(sorted([[10, 5], [15, 5], [15, 10], [10, 10]]));
   });
 });

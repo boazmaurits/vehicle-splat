@@ -3,16 +3,23 @@
 //   model Xenova/slimsam-77-uniform (Hugging Face model card, cardData.license): apache-2.0
 // Model weights are fetched at runtime from the Hugging Face CDN and are never committed or bundled.
 // Protocol: {type:'load'} -> {type:'progress', progress}* -> {type:'ready'} | {type:'error', error}
-//           {type:'segment', image, point} -> {type:'mask', mask, width, height} | {type:'error', error}
+//           {type:'segment', id, image, point} -> {type:'mask', id, mask, width, height} | {type:'error', id, error}
+//           (id is echoed back so overlapping requests can be told apart)
 import { AutoProcessor, RawImage, SamModel, env } from '@huggingface/transformers';
+// The onnxruntime wasm runtime ships with the build (same origin). By default transformers.js fetches it from
+// cdn.jsdelivr.net, but the model download must be the only new network request. onnxruntime-web's `exports`
+// map blocks deep imports, hence the relative path into the hoisted package. (Same variant as the CDN default.)
+import ortMjs from '../../../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs?url';
+import ortWasm from '../../../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm?url';
 
 const MODEL_ID = 'Xenova/slimsam-77-uniform';
 // GitHub Pages sends no COOP/COEP headers, so SharedArrayBuffer (multi-threaded WASM) is unavailable.
 env.backends.onnx.wasm!.numThreads = 1;
+env.backends.onnx.wasm!.wasmPaths = { mjs: ortMjs, wasm: ortWasm };
 
 type Request =
   | { type: 'load' }
-  | { type: 'segment'; image: ImageBitmap | Blob; point: [number, number] };
+  | { type: 'segment'; id: number; image: ImageBitmap | Blob; point: [number, number] };
 
 const ctx = self as unknown as { postMessage(m: unknown, t?: Transferable[]): void; onmessage: ((e: MessageEvent<Request>) => void) | null };
 
@@ -59,9 +66,9 @@ ctx.onmessage = async (e: MessageEvent<Request>) => {
       const mask = new Uint8Array(plane);
       const d = m.data as ArrayLike<number>;
       for (let i = 0; i < plane; i++) mask[i] = d[best * plane + i] ? 1 : 0;
-      ctx.postMessage({ type: 'mask', mask, width, height }, [mask.buffer]);
+      ctx.postMessage({ type: 'mask', id: msg.id, mask, width, height }, [mask.buffer]);
     }
   } catch (err) {
-    ctx.postMessage({ type: 'error', error: err instanceof Error ? err.message : String(err) });
+    ctx.postMessage({ type: 'error', id: msg.type === 'segment' ? msg.id : undefined, error: err instanceof Error ? err.message : String(err) });
   }
 };
