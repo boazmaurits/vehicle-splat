@@ -112,3 +112,4 @@ html, body, #root { margin: 0; height: 100%; background: #14161a; font-family: s
 .ed-check-table td { padding-right: 8px; }
 .ed-check-table tr.bad td { color: #ff7043; }
 .ed-progress { width: 100%; }
+.ed-trace { display: contents; }

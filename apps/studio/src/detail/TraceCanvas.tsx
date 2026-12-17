@@ -1,11 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import type { DetailPhoto, Px, SolveResult } from '@vs/type-editor-core';
 import type { VehicleType } from '@vs/vehicle-type';
 import { ImageCanvas, type Guide } from '../editor/ImageCanvas';
 import { useStoredImage } from '../editor/images';
 import { useRigEdges } from '../editor/Overlay';
 import { useSkeletonOverlay } from './CalibratePhoto';
-import type { CurveGuide } from './stageView';
+import { pressResolver, type CurveGuide } from './stageView';
 
 const ACTIVE_COLOR = '#ffd54a';
 const OTHER_COLOR = '#ff8a65';
@@ -53,10 +53,11 @@ export function TraceCanvas({ photo, result, overlayType, curves, activeId, edit
     return out;
   }, [overlay, curves, activeId, editable, suggestion]);
 
-  const byId = useMemo(() => new Map(curves.map((c) => [c.id, c])), [curves]);
+  // One curve point per press, whatever the guides do while it is dragged.
+  const press = useRef(pressResolver()).current;
 
   return (
-    <>
+    <div className="ed-trace" onPointerDownCapture={() => press.reset()}>
       {image.error && <div className="ed-error">{image.error}</div>}
       {rigError && <div className="ed-error">No overlay: the rig could not be built ({rigError}).</div>}
       <ImageCanvas
@@ -66,12 +67,11 @@ export function TraceCanvas({ photo, result, overlayType, curves, activeId, edit
         hint={hint}
         onPlace={onPlace}
         onMove={(id, px, vertex) => {
-          const g = byId.get(id);
-          if (!g || vertex === undefined || g.curveId !== activeId || !editable) return;
-          const k = g.indices[vertex];
-          if (k !== undefined) onMovePoint(g.curveId, k, px);
+          if (vertex === undefined || !editable) return;
+          const hit = press.resolve(curves, id, vertex);
+          if (hit && hit.curveId === activeId) onMovePoint(hit.curveId, hit.k, px);
         }}
       />
-    </>
+    </div>
   );
 }

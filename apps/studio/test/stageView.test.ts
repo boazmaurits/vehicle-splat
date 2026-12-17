@@ -7,7 +7,9 @@ import {
   detailReducer, draftFromType, draftToType, endX, newDetailDraft, skeletonPoints,
   type DetailDraft, type DetailPhoto, type FrontCalib, type ImageRef, type Px, type SideCalib, type StageState, type TracedCurve, type TypeDraft,
 } from '@vs/type-editor-core';
-import { curveGuides, freezeGate, stageType, suggestStatus, SUGGEST_UNAVAILABLE } from '../src/detail/stageView';
+import {
+  applySuggestion, curveGuides, freezeGate, pressResolver, removePoint, stageType, suggestStatus, SUGGEST_UNAVAILABLE, type CurveGuide,
+} from '../src/detail/stageView';
 import { useSegmenter } from '../src/detail/useSegmenter';
 
 // ---- a synthetic pinhole photo (square pixels, principal point at the centre), as the solver models it ----
@@ -145,5 +147,58 @@ describe('stage view', () => {
     expect(next.stages.silhouette?.curves.sideTop.points).toHaveLength(4);
     expect(next.stages.silhouette?.status).toBe('inProgress');
     act(() => root.unmount());
+  });
+});
+
+describe('curve editing', () => {
+  const curve = (n: number, photo = 'p'): TracedCurve => ({
+    id: 'profile', constraint: { kind: 'plane', normal: [0, 0, 1], offset: 0 }, closed: true, sharp: [],
+    points: Array.from({ length: n }, (_, k) => ({ obs: [{ photo, px: [k * 10, 0] as Px }] })),
+  });
+
+  it('a drag keeps its point while the guides change under it', () => {
+    const press = pressResolver();
+    // point 1 is clicked on another photo only: it is the dashed guide's vertex 0
+    const before: CurveGuide[] = [
+      { id: 'own:c', kind: 'polyline', points: [[0, 0], [20, 0]], curveId: 'c', indices: [0, 2], dashed: false },
+      { id: 'other:c', kind: 'polyline', points: [[10, 0], [30, 0]], curveId: 'c', indices: [1, 3], dashed: true },
+    ];
+    expect(press.resolve(before, 'other:c', 0)).toEqual({ curveId: 'c', k: 1 });
+    // the first move gave point 1 a click here: vertex 0 of the dashed guide is now point 3
+    const after: CurveGuide[] = [
+      { id: 'own:c', kind: 'polyline', points: [[0, 0], [10, 0], [20, 0]], curveId: 'c', indices: [0, 1, 2], dashed: false },
+      { id: 'other:c', kind: 'polyline', points: [[30, 0]], curveId: 'c', indices: [3], dashed: true },
+    ];
+    expect(press.resolve(after, 'other:c', 0)).toEqual({ curveId: 'c', k: 1 });
+    press.reset();
+    expect(press.resolve(after, 'other:c', 0)).toEqual({ curveId: 'c', k: 3 });
+    expect(press.resolve(after, 'nope', 0)).toEqual({ curveId: 'c', k: 3 });
+    press.reset();
+    expect(press.resolve(after, 'nope', 0)).toBeUndefined();
+  });
+
+  it('removePoint shifts the sharp flags after it', () => {
+    const c = { ...curve(5), sharp: [1, 2, 4] };
+    const r = removePoint(c, 2);
+    expect(r.points.map((p) => p.obs[0].px[0])).toEqual([0, 10, 30, 40]);
+    expect(r.sharp).toEqual([1, 3]);
+  });
+
+  it('Use replaces the points between the first and last click on the photo with the contour section', () => {
+    // points 0 and 4 are clicked on 'p'; 1..3 are in between; 5 is on another photo only
+    const c: TracedCurve = {
+      ...curve(5),
+      sharp: [0, 2, 4],
+      points: [...curve(5).points, { obs: [{ photo: 'q', px: [99, 99] }] }],
+    };
+    c.points[4] = { obs: [{ photo: 'p', px: [10, 10] }] };
+    const square: Px[] = [[0, 0], [10, 0], [10, 10], [0, 10]];
+    const short = applySuggestion(c, 'p', square, false)!;
+    // the shorter arc from (0,0) to (10,10) has length 20 either way: forward wins the tie, via (10,0)
+    expect(short.points.map((p) => p.obs[0].px)).toEqual([[0, 0], [10, 0], [10, 10], [99, 99]]);
+    expect(short.sharp).toEqual([0, 2]);
+    const long = applySuggestion({ ...c, points: c.points.map((p, k) => (k === 4 ? { obs: [{ photo: 'p', px: [10, 0] as Px }] } : p)) }, 'p', square, true)!;
+    expect(long.points.map((p) => p.obs[0].px)).toEqual([[0, 0], [0, 10], [10, 10], [10, 0], [99, 99]]);
+    expect(applySuggestion(curve(1), 'p', square, false)).toBeUndefined();
   });
 });

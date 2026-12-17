@@ -299,7 +299,7 @@ export function StagePanel({ stage, view, type, stageView, cameras, photo, dispa
                 <button className="link" onClick={() => pick(id)} data-testid={`curve-${id}`}>{curveLabel(stage, id)}</button>
               </span>
               <span className={n ? 'ed-badge ok' : slot.def.required ? 'ed-badge warn' : 'ed-badge'}>{n ? `${n} pt` : slot.def.required ? 'required' : 'optional'}</span>
-              {n > 0 && editable && (
+              {!!st?.curves[id] && editable && (
                 <button className="x" title="Remove this curve" onClick={() => dispatch({ type: 'removeCurve', stage, id })}>×</button>
               )}
             </li>

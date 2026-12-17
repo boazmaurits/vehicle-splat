@@ -177,6 +177,27 @@ export function curveGuides(
   return out;
 }
 
+/**
+ * Maps a dragged guide vertex to its curve point, once per press: the first move of a press decides the point and
+ * later moves reuse it. Without this, a dashed point that gains this photo's click moves to the solid guide and the
+ * same (id, vertex) would name the next dashed point. Call `reset` when a new press starts.
+ */
+export function pressResolver() {
+  let hit: { curveId: string; k: number } | undefined;
+  return {
+    reset() {
+      hit = undefined;
+    },
+    resolve(guides: CurveGuide[], id: string, vertex: number): { curveId: string; k: number } | undefined {
+      if (hit) return hit;
+      const g = guides.find((x) => x.id === id);
+      const k = g?.indices[vertex];
+      if (g && k !== undefined) hit = { curveId: g.curveId, k };
+      return hit;
+    },
+  };
+}
+
 // ---------- editing a traced curve (pure) ----------
 
 /** A new, empty curve for a slot id, with its nominal constraint. */
