@@ -248,3 +248,29 @@ describe('patchGeometry', () => {
     }
   });
 });
+
+describe('degenerate input', () => {
+  it('sweep rejects a path with fewer than 2 distinct points', () => {
+    expect(() => sweepGeometry(profile, [[0.05, 0]])).toThrow(/path needs at least 2 distinct points/);
+    expect(() => sweepGeometry(profile, [[0.05, 0], [0.05, 0], [0.05, 0]])).toThrow(/path needs at least 2 distinct points/);
+  });
+
+  it('sweep dedupes repeated profile points and keeps their sharp flags', () => {
+    // every point doubled; sharp indices point at the copies (3 = p1's copy, 8 = p4)
+    const doubled = { pts: profile.pts.flatMap((p) => [p, p]), sharp: [3, 8] };
+    const g = sweepGeometry(doubled, path);
+    expectWatertight(g);
+    const ref = sweepGeometry(profile, path);
+    expect(Array.from(g.getAttribute('position').array)).toEqual(Array.from(ref.getAttribute('position').array));
+    expect(Array.from(g.getAttribute('normal').array)).toEqual(Array.from(ref.getAttribute('normal').array));
+  });
+
+  it('sweep rejects a profile with fewer than 3 distinct points', () => {
+    const flat = { pts: [[0, 0.3], [0.2, 0.3], [0.2, 0.3], [0, 0.3]] as Vec2[], sharp: [] };
+    expect(() => sweepGeometry(flat, path)).toThrow(/profile needs at least 3 distinct points/);
+  });
+
+  it('patch rejects fewer than 2 curves', () => {
+    expect(() => patchGeometry([line(0.1, 0)], 0.02)).toThrow(/at least 2 curves/);
+  });
+});

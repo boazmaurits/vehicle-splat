@@ -48,6 +48,7 @@ export function patchGeometry(
   thickness: number,
   samples: { across?: number; between?: number } = {},
 ): THREE.BufferGeometry {
+  if (curves.length < 2) throw new Error(`patchGeometry: needs at least 2 curves (has ${curves.length})`);
   const across = samples.across ?? 24;
   const between = samples.between ?? 4;
   const rs = curves.map((c) => resample(c.pts, across));

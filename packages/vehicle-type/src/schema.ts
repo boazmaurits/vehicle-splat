@@ -199,10 +199,18 @@ function checkDetail(t: VehicleType, issue: IssueFn): void {
       checkPoint([...base, 'plan', k, 'y'], endLen, undefined, pl.y, undefined);
       pl.half.forEach(([d, hw], m) => checkPoint([...base, 'plan', k, 'half', m], endLen, d, undefined, hw));
     });
+    // (z, y) outlines run from the centre plane back to it, so the mirrored ring closes without a step
+    const checkCentred = (path: (string | number)[], name: string, pts: Vec2[]) => {
+      const z0 = pts[0]?.[0], z1 = pts[pts.length - 1]?.[0];
+      if (z0 !== undefined && Math.abs(z0) > DETAIL_TOL) issue(path, `${name} must start at z = 0 (starts at z=${z0})`);
+      if (z1 !== undefined && Math.abs(z1) > DETAIL_TOL) issue(path, `${name} must end at z = 0 (ends at z=${z1})`);
+    };
+    checkCentred([...base, 'endOutline'], 'endOutline', sil.endOutline);
     sil.endOutline.forEach(([zz, y], k) => checkPoint([...base, 'endOutline', k], endLen, undefined, y, zz));
     if (!ascending(sil.sections.map((x) => x.d))) issue([...base, 'sections'], 'section d values must be ascending');
     sil.sections.forEach((x, k) => {
       if (x.d <= 0 || x.d >= sil.start) issue([...base, 'sections', k], `section d=${x.d} must be between 0 and start ${sil.start}`);
+      checkCentred([...base, 'sections', k, 'outline'], 'section outline', x.outline);
       x.outline.forEach(([zz, y], m) => checkPoint([...base, 'sections', k, 'outline', m], endLen, undefined, y, zz));
     });
 
@@ -238,9 +246,15 @@ function checkDetail(t: VehicleType, issue: IssueFn): void {
       p.profile.sharp.forEach((v, m) => {
         if (v >= p.profile.pts.length) issue([...base, 'profile', 'sharp', m], `sharp index ${v} is outside the profile`);
       });
+      const z0 = p.path[0]?.[1];
+      if (z0 !== undefined && Math.abs(z0) > DETAIL_TOL) issue([...base, 'path'], `path must start at z = 0 (starts at z=${z0})`);
       p.path.forEach(([d, zz], m) => checkPoint([...base, 'path', m], endLen, d, undefined, zz));
     } else {
-      p.curves.forEach((c, m) => c.pts.forEach(([d, y, zz], n) => checkPoint([...base, 'curves', m, 'pts', n], endLen, d, y, zz)));
+      p.curves.forEach((c, m) => {
+        const z0 = c.pts[0]?.[2];
+        if (z0 !== undefined && Math.abs(z0) > DETAIL_TOL) issue([...base, 'curves', m], `curve must start at z = 0 (starts at z=${z0})`);
+        c.pts.forEach(([d, y, zz], n) => checkPoint([...base, 'curves', m, 'pts', n], endLen, d, y, zz));
+      });
     }
   });
 }

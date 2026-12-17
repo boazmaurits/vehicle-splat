@@ -20,14 +20,21 @@ const unit = (a: Vec2, b: Vec2): Vec2 => {
  * ends are capped.
  */
 export function sweepGeometry(profile: { pts: Vec2[]; sharp: number[] }, path: Vec2[]): THREE.BufferGeometry {
-  // Profile: drop a repeated closing point, wind counter-clockwise in (d, y).
-  let pts = profile.pts.slice();
-  let sharp = new Set(profile.sharp);
-  const first = pts[0], last = pts[pts.length - 1];
-  if (pts.length > 3 && Math.hypot(first[0] - last[0], first[1] - last[1]) < EPS) {
-    pts = pts.slice(0, -1);
-    if (sharp.has(pts.length)) sharp.add(0);
+  // Profile: drop repeated consecutive points (a repeated closing point too; a dropped point's sharp flag goes to the
+  // point it repeats), then wind counter-clockwise in (d, y).
+  const same = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]) < EPS;
+  let pts: Vec2[] = [];
+  const kept: number[] = []; // original index -> deduped index
+  for (const p of profile.pts) {
+    if (pts.length === 0 || !same(p, pts[pts.length - 1])) pts.push(p);
+    kept.push(pts.length - 1);
   }
+  if (pts.length > 1 && same(pts[0], pts[pts.length - 1])) {
+    pts.pop();
+    for (let j = 0; j < kept.length; j++) if (kept[j] === pts.length) kept[j] = 0;
+  }
+  if (pts.length < 3) throw new Error(`sweepGeometry: profile needs at least 3 distinct points (has ${pts.length})`);
+  let sharp = new Set(profile.sharp.filter((j) => j >= 0 && j < kept.length).map((j) => kept[j]));
   const m = pts.length;
   let area = 0;
   for (let j = 0; j < m; j++) {
@@ -36,7 +43,7 @@ export function sweepGeometry(profile: { pts: Vec2[]; sharp: number[] }, path: V
   }
   if (area < 0) {
     pts = pts.slice().reverse();
-    sharp = new Set([...sharp].filter((j) => j < m).map((j) => m - 1 - j));
+    sharp = new Set([...sharp].map((j) => m - 1 - j));
   }
   const minD = Math.min(...pts.map((p) => p[0]));
   const prof = pts.map(([d, y]): Vec2 => [d - minD, y]);
@@ -52,6 +59,7 @@ export function sweepGeometry(profile: { pts: Vec2[]; sharp: number[] }, path: V
     const q = half[half.length - 1];
     if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > EPS) half.push(p);
   }
+  if (half.length < 2) throw new Error(`sweepGeometry: path needs at least 2 distinct points (has ${half.length})`);
   const full: Vec2[] = [...half.slice(1).reverse().map(([d, z]): Vec2 => [d, -z]), ...half];
   const K = full.length;
 

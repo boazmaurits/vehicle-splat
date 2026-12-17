@@ -125,4 +125,44 @@ describe('detail', () => {
     expect(i.some((x) => x.path.startsWith(`sections.${last}.doors.`) && x.message.includes('overlaps the end region'))).toBe(true);
     expect(i.some((x) => x.path.startsWith('sections.0.doors.'))).toBe(false);
   });
+
+  it('bumper path and panel curves must start at z = 0', () => {
+    const panel = (z0: number): VehicleDetail['parts'][number] => ({
+      id: 'panel', kind: 'frontPanel', end: 'front', rearCopy: true, thickness: 0.02,
+      curves: [
+        { pts: [[0, 0.5, z0], [0, 0.5, 0.8]], sharp: false },
+        { pts: [[0, 1.5, 0], [0, 1.5, 0.8]], sharp: false },
+      ],
+    });
+    const off = bumper();
+    if (off.kind === 'bumper') off.path = [[0, 0.002], [0.1, 1.0]];
+    const i = issues(withDetail({ parts: [off, panel(0.002)] }));
+    expect(i.some((x) => x.path === 'detail.parts.0.path' && x.message.includes('must start at z = 0'))).toBe(true);
+    expect(i.some((x) => x.path === 'detail.parts.1.curves.0' && x.message.includes('must start at z = 0'))).toBe(true);
+
+    const within = bumper();
+    if (within.kind === 'bumper') within.path = [[0, 0.0009], [0.1, 1.0]];
+    expect(issues(withDetail({ parts: [within, panel(0.0009)] }))).toEqual([]);
+  });
+
+  it('end outline and section outlines must start and end at z = 0', () => {
+    const outline = (first: number, last: number) => {
+      const o = gvb15g.crossSection.map(([z, y]) => [z * 0.9, y] as [number, number]);
+      o[0] = [first, o[0][1]];
+      o[o.length - 1] = [last, o[o.length - 1][1]];
+      return o;
+    };
+    for (const [first, last] of [[0.002, 0], [0, 0.002]]) {
+      const s = silhouette();
+      s.endOutline = outline(first, last);
+      s.sections = [{ d: 1, outline: outline(first, last) }];
+      const i = issues(withDetail({ silhouette: { front: s }, parts: [] }));
+      expect(i.some((x) => x.path === 'detail.silhouette.front.endOutline' && x.message.includes('z = 0'))).toBe(true);
+      expect(i.some((x) => x.path === 'detail.silhouette.front.sections.0.outline' && x.message.includes('z = 0'))).toBe(true);
+    }
+    const s = silhouette();
+    s.endOutline = outline(0.0009, 0.0009);
+    s.sections = [{ d: 1, outline: outline(0.0009, 0.0009) }];
+    expect(issues(withDetail({ silhouette: { front: s }, parts: [] }))).toEqual([]);
+  });
 });
