@@ -3,6 +3,7 @@ import type { VehicleType } from '@vs/vehicle-type';
 import { buildBody } from './body';
 import { buildBellowsGeometry } from './bellows';
 import { addParts } from './parts';
+import { addDetailParts } from './detailParts';
 
 /** Root Group `vehicle` following the naming contract: flat `body_i` siblings plus `bellows_j` between them. */
 export function buildRig(type: VehicleType): THREE.Group {
@@ -20,6 +21,7 @@ export function buildRigWithReport(type: VehicleType): { root: THREE.Group; warn
   const counters = { light: new Map<string, number>(), fleet: 0 };
   type.sections.forEach((_, i) => {
     const body = buildBody(type, i);
+    addDetailParts(type, i, body);
     addParts(type, i, body, counters, warn);
     root.add(body);
   });

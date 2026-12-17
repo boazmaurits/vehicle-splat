@@ -3,8 +3,8 @@ import { buildRig } from '@vs/rig-builder';
 import type { ImageRef, Px } from '@vs/type-editor-core';
 import type { VehicleType } from '@vs/vehicle-type';
 
-/** Meshes outlined: shells, bellows, door leaves and the lamp/sign/fleet planes. */
-export const OUTLINED = /^(shell_|bellows_|door_|light_|sign_|fleet_)/;
+/** Meshes outlined: shells, bellows, door leaves, the lamp/sign/fleet planes and the detail parts. */
+export const OUTLINED = /^(shell_|bellows_|door_|light_|sign_|fleet_|part_)/;
 /** Crease angle (degrees): sharper edges are always drawn, as THREE.EdgesGeometry does. */
 export const CREASE_DEG = 25;
 
