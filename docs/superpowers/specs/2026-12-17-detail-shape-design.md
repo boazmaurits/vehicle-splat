@@ -1,6 +1,6 @@
 # Detail Shape (plan 3) — Design
 
-Status: draft, awaiting the user's approval. Date: 2026-12-17.
+Status: approved by the user and implemented on feat/detail-shape. Date: 2026-12-17.
 Parent design: `2026-12-11-vehicle-splat-design.md` (§11 roadmap). Previous plan: `2026-12-16-type-editor-design.md`.
 
 ## 1. Intent
@@ -267,3 +267,27 @@ The user chose route 1 as the base.
 - The patch surface method (for example Coons patches, or lofting between feature curves) and the mesh resolution.
 - The ring-morph method for the silhouette shell.
 - The order and wording of the skeleton points offered for calibration.
+
+## 13. Scope note added during the build: a vehicle manager
+
+During plan 3 the user widened the product: it is a vehicle manager, not a tram tool. It must also build buses, metros, ferries and other vehicles. Plan 3 keeps its scope (the framework plus the first three stages, tested on the 15G), with two changes:
+
+- **The stage list is chosen per vehicle kind.** `STAGE_TEMPLATES` holds one list per kind. Only `tram` exists today, and `templateFor(type)` returns it.
+- **Only rail vehicles get rail skeleton points.** Bellows and roof-edge points are offered only where the type has them.
+
+Single-section vehicles get both silhouette ends. Shared code makes no other tram-only assumptions.
+
+The next plan, before plan 4, is **3b "Vehicle kinds"**. It adds:
+- a kind field on the type;
+- road wheels and axles for buses;
+- a road or waterline reference;
+- a ferry hull;
+- optional bellows and pantograph;
+- a stage order per kind.
+
+## 14. Fidelity and speed (settled during the build)
+
+- **Traced vertices are kept, within a tolerance.** The builders keep your traced vertices after simplifying each traced line (Douglas–Peucker, 0.5 mm). Sharp vertices are always kept. Ring stations closer than 5 mm and ring params closer than 2 mm of arc are merged.
+  - A built surface stays within `DETAIL_TOL` (1 mm) of its traced curves.
+  - A full derive stays under 1.5 s, even for jittery hand clicks.
+- **A skeleton change only marks stages "needs check".** The frozen silhouette is re-pinned to the new cross-section and keeps its data. If it can no longer be used, the type builds without it and shows a warning. The draft keeps it either way.

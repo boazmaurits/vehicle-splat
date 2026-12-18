@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { draftFromType, type FrontCalib, type SideCalib, type TypeDraft } from '@vs/type-editor-core';
-import type { EditorAction, ImageView } from '../editorState';
+import type { FrontCalib, SideCalib, TypeDraft } from '@vs/type-editor-core';
+import { wayBDraft, type EditorAction, type ImageView } from '../editorState';
 import { storeImageFile } from '../images';
 import type { StepId } from '../StepList';
 import type { Derived } from '../useDraft';
@@ -143,8 +143,7 @@ export function RecalibChoice({ dispatch, onDone }: { dispatch: (a: EditorAction
 export function completeWayB(p: StepProps, side: SideCalib | undefined, front: FrontCalib | undefined): boolean {
   const { draft } = p;
   if (!p.calibOnly || !draft.base || !side || !front) return false;
-  const d = draftFromType(draft.base, side, front, draft.images);
-  p.dispatch({ type: 'load', draft: { ...d, id: draft.id, name: draft.name } });
+  p.dispatch({ type: 'load', draft: wayBDraft(draft, side, front) });
   p.goto('check');
   return true;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { presets } from '@vs/vehicle-type';
-import { deriveLayout, draftFromType, draftToType, endFrame, newDraft, rearGuidesFromType, sideFrame, type FrontCalib, type SideCalib, type TypeDraft } from '@vs/type-editor-core';
-import { checkFrontCalib, checkSideCalib, drawDefault, editorReducer, layoutAddDefault, endRotatedToRaw, needsRecalibChoice, sideRotatedToRaw } from '../src/editor/editorState';
+import { deriveLayout, draftFromType, draftToType, endFrame, newDetailDraft, newDraft, rearGuidesFromType, sideFrame, type FrontCalib, type SideCalib, type TypeDraft } from '@vs/type-editor-core';
+import { checkFrontCalib, checkSideCalib, drawDefault, editorReducer, layoutAddDefault, endRotatedToRaw, needsRecalibChoice, replaceGuidesFromBase, sideRotatedToRaw, wayBDraft } from '../src/editor/editorState';
 
 const SIDE: SideCalib = { front: [52, 966], rear: [2530, 966], rail: [[400, 966], [2100, 966]] };
 const SIDE_TILTED: SideCalib = { front: [52, 940], rear: [2530, 1030], rail: [[400, 966], [2100, 1028]] };
@@ -276,6 +276,27 @@ describe('editorReducer: way-B recalibration', () => {
     const r = editorReducer(k, { type: 'replaceGuides' });
     expect(r.guidesEdited).toBe(false);
     expect(draftToType(r).type).toEqual(gvb);
+  });
+
+  it('re-placing the guides keeps the detail draft (C1)', () => {
+    const d0 = draftFromType(gvb, SIDE, FRONT_C, {});
+    const detail = { ...newDetailDraft(gvb), stages: { silhouette: { status: 'frozen' as const, needsCheck: false, curves: {}, params: { start: 2.1 } } } };
+    const withDetail: TypeDraft = { ...d0, detail };
+    expect(replaceGuidesFromBase(withDetail).detail).toBe(detail);
+    // an unedited way-B draft re-places its guides on a calibration change
+    expect(editorReducer(withDetail, { type: 'setCalib', view: 'side', calib: moved }).detail).toBe(detail);
+    expect(editorReducer(withDetail, { type: 'replaceGuides' }).detail).toBe(detail);
+    // without detail, no detail key appears
+    expect('detail' in replaceGuidesFromBase(d0)).toBe(false);
+  });
+
+  it('completing way B keeps the detail draft (C1)', () => {
+    const base = draftFromType(gvb, SIDE, FRONT_C, {});
+    const detail = newDetailDraft(gvb);
+    const d = wayBDraft({ ...base, id: 'x', name: 'X', detail }, SIDE, FRONT_C);
+    expect(d.detail).toBe(detail);
+    expect([d.id, d.name]).toEqual(['x', 'X']);
+    expect('detail' in wayBDraft(base, SIDE, FRONT_C)).toBe(false);
   });
 
   it('an old draft without guidesEdited is treated as edited (keeps pixels)', () => {

@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { buildRig } from '@vs/rig-builder';
-import type { ImageRef, Px } from '@vs/type-editor-core';
+import type { ImageCamera, Px } from '@vs/type-editor-core';
 import type { VehicleType } from '@vs/vehicle-type';
 
-/** Meshes outlined: shells, bellows, door leaves and the lamp/sign/fleet planes. */
-export const OUTLINED = /^(shell_|bellows_|door_|light_|sign_|fleet_)/;
+/** Meshes outlined: shells, bellows, door leaves, the lamp/sign/fleet planes and the detail parts. */
+export const OUTLINED = /^(shell_|bellows_|door_|light_|sign_|fleet_|part_)/;
 /** Crease angle (degrees): sharper edges are always drawn, as THREE.EdgesGeometry does. */
 export const CREASE_DEG = 25;
 
@@ -106,10 +106,17 @@ const facing = (s: number) => (s > EDGE_ON ? 1 : s < -EDGE_ON ? -1 : 0);
  * edge-on case keeps the boundary of a flat face seen side-on, such as a flat roof top.
  */
 export function viewSegments(e: RigEdges, cam: THREE.Camera): Float32Array {
+  // Orthographic: one view direction. Perspective: the direction from the eye to each edge's midpoint.
+  const persp = (cam as THREE.PerspectiveCamera).isPerspectiveCamera === true;
   const d = cam.getWorldDirection(new THREE.Vector3());
+  const eye = cam.getWorldPosition(new THREE.Vector3());
   const keep: number[] = [];
   for (let k = 0; k < e.normals.length / 6; k++) {
     const n = e.normals;
+    if (persp) {
+      const c = e.cand;
+      d.set((c[k * 6] + c[k * 6 + 3]) / 2 - eye.x, (c[k * 6 + 1] + c[k * 6 + 4]) / 2 - eye.y, (c[k * 6 + 2] + c[k * 6 + 5]) / 2 - eye.z);
+    }
     const s1 = n[k * 6] * d.x + n[k * 6 + 1] * d.y + n[k * 6 + 2] * d.z;
     const s2 = n[k * 6 + 3] * d.x + n[k * 6 + 4] * d.y + n[k * 6 + 5] * d.z;
     if (facing(s1) !== facing(s2)) keep.push(k);
@@ -121,7 +128,9 @@ export function viewSegments(e: RigEdges, cam: THREE.Camera): Float32Array {
 }
 
 /** Segments projected to natural image pixels (pairs of points). */
-export function projectSegments(segs: Float32Array, cam: THREE.Camera, image: ImageRef): Px[] {
+export function projectSegments(segs: Float32Array, camera: ImageCamera): Px[] {
+  const { image } = camera;
+  const cam = camera.three();
   const out: Px[] = new Array(segs.length / 3);
   const v = new THREE.Vector3();
   for (let k = 0; k < out.length; k++) {

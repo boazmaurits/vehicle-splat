@@ -1,4 +1,5 @@
 import type { VehicleType } from '@vs/vehicle-type';
+import type { DetailDraft } from './detailDraft';
 import {
   DEFAULT_FLOOR_HEIGHT,
   DEFAULT_LENGTH,
@@ -64,6 +65,8 @@ export interface TypeDraft {
    * Missing in older drafts, which counts as edited.
    */
   guidesEdited?: boolean;
+  /** Detail shape state; absent in older drafts. */
+  detail?: DetailDraft;
   updated: number;
 }
 

@@ -1,11 +1,12 @@
 import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { presets, type VehicleType } from '@vs/vehicle-type';
+import { DetailApp } from './detail/DetailApp';
 import { EditorApp } from './editor/EditorApp';
 import { PreviewApp } from './preview/PreviewApp';
 import { listVehicleOptions, type VehicleOption } from './preview/vehicleOptions';
 import { deleteType, listTypes } from './storage';
 
-type Mode = 'preview' | 'editor';
+type Mode = 'preview' | 'editor' | 'detail';
 
 /** Cheap 32-bit string hash (djb2) used to remount the preview when a type's content changes. */
 function hashString(s: string): string {
@@ -83,14 +84,17 @@ export function App() {
       <nav className="topbar">
         <button className={mode === 'preview' ? 'active' : ''} onClick={() => setMode('preview')}>Preview</button>
         <button className={mode === 'editor' ? 'active' : ''} onClick={() => setMode('editor')}>Type editor</button>
+        <button className={mode === 'detail' ? 'active' : ''} onClick={() => setMode('detail')}>Detail shape</button>
       </nav>
       <div className="main">
         {mode === 'preview' ? (
           <PreviewBoundary key={key} options={options} selected={sel} onPick={onPick} onRemove={onRemove}>
             <PreviewApp type={option.type} options={options} selected={sel} onPick={onPick} onRemove={onRemove} />
           </PreviewBoundary>
-        ) : (
+        ) : mode === 'editor' ? (
           <EditorApp />
+        ) : (
+          <DetailApp />
         )}
       </div>
     </div>

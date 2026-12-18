@@ -1,8 +1,9 @@
-import { sectionOffsets, type LightDef, type NoseDef, type PlaneDef, type VehicleType } from '@vs/vehicle-type';
+import { sectionOffsets, type EndSilhouette, type LightDef, type NoseDef, type PlaneDef, type SweepPartDef, type VehicleType } from '@vs/vehicle-type';
 import type { EndFrame } from './calibrate';
 import { endFrame, sideFrame } from './calibrate';
 import { DEFAULT_NOSE_WIDTH_SCALE_TIP, DOUBLE_DOOR_MIN } from './defaults';
 import { newDraft, type DoorGuide, type EndGuides, type FrontCalib, type Px, type Rect, type SideCalib, type TypeDraft } from './draft';
+import { skeletonKey, type DetailDraft, type StageId, type StageState } from './detailDraft';
 import { rearMirrorsFront } from './planes';
 
 /** Doors closer than this (m) count as mirror twins. */
@@ -132,7 +133,47 @@ export function draftFromType(
     base: structuredClone(type),
     touched: { outline: false, nose: false, planes: [] },
     guidesEdited: false,
+    ...(type.detail ? { detail: detailFromType(type) } : {}),
   };
+}
+
+/**
+ * An opened type's detail: every stage it carries counts as frozen, with no curves. Each stage's params are seeded
+ * from its frozen values (rear setting, start, plan heights, section depths, path heights, thickness, creases), so
+ * unfreezing an opened type re-solves with the same settings rather than the defaults.
+ */
+function detailFromType(type: VehicleType): DetailDraft {
+  const stages: DetailDraft['stages'] = {};
+  const frozen = (f: NonNullable<StageState['frozen']>, params: StageState['params']): StageState =>
+    ({ status: 'frozen', needsCheck: false, curves: {}, params, frozen: f });
+  const sil = type.detail!.silhouette;
+  if (sil) {
+    const params: StageState['params'] = { rearSameAsFront: !sil.rear };
+    const seed = (e: EndSilhouette, prefix: string) => {
+      params[`${prefix}start`] = e.start;
+      e.plan.forEach((pl, k) => (params[`${prefix}planY_${k}`] = pl.y));
+      e.sections.forEach((x, k) => (params[`${prefix}sectionD_${k}`] = x.d));
+    };
+    seed(sil.front, '');
+    if (sil.rear) seed(sil.rear, 'rear:');
+    stages.silhouette = frozen({ silhouette: structuredClone(sil) }, params);
+  }
+  /** Height of a sweep's path: the y of its profile's most forward point, where the sweep puts the path. */
+  const pathY = (p: SweepPartDef) => p.profile.pts.reduce((a, b) => (b[0] < a[0] ? b : a))[1];
+  for (const p of type.detail!.parts) {
+    const id: StageId = p.kind === 'bumper' ? 'bumper' : 'frontPanel'; // the hood is traced with the front panel
+    const st = stages[id];
+    const params: StageState['params'] = { ...st?.params };
+    if (p.kind === 'hood') params.hoodY = pathY(p);
+    else params.rearSameAsFront = p.rearCopy;
+    if (p.kind === 'bumper') params.pathY = pathY(p);
+    if (p.kind === 'frontPanel') {
+      params.thickness = p.thickness;
+      p.curves.forEach((c, k) => (params[`sharp_${k}`] = c.sharp));
+    }
+    stages[id] = frozen({ parts: [...(st?.frozen?.parts ?? []), structuredClone(p)] }, params);
+  }
+  return { photos: [], stages, skeletonKey: skeletonKey(type) };
 }
 
 /**

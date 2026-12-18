@@ -4,3 +4,8 @@ export { addParts } from './parts';
 export { buildBellowsGeometry } from './bellows';
 export { buildRig, buildRigWithReport } from './buildRig';
 export { exportGlb, vehicleJson } from './exportGlb';
+export { addDetailParts, RECESS_GAP } from './detailParts';
+export { sweepGeometry } from './sweep';
+export { patchGeometry } from './patch';
+export { silhouetteRing, silhouetteRingAt, arcParams, halfWidthAt } from './silhouette';
+export { endsOf, toBodyX } from './endLocal';

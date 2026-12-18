@@ -1,6 +1,7 @@
 import { buildRigWithReport } from '@vs/rig-builder';
 import {
   validateType,
+  type DetailPartDef,
   type DoorDef,
   type LightName,
   type NoseDef,
@@ -11,6 +12,8 @@ import {
 } from '@vs/vehicle-type';
 import { endFrame, sideFrame } from './calibrate';
 import { LIGHT_COLORS, WARN_TOL } from './defaults';
+import { STAGE_TEMPLATE, skeletonKey, type DetailDraft } from './detailDraft';
+import { repinSilhouette } from './repin';
 import type { Px, TypeDraft } from './draft';
 import { rigIssue, validationIssue } from './issues';
 import { deriveLayout, type Layout, type Warning } from './layout';
@@ -423,8 +426,26 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
     sections,
   });
 
-  // ---- Checks.
-  const v = validateType(type);
+  // ---- Detail: the last frozen value of every stage (in-progress curves never reach the type).
+  if (d.detail) applyDetail(d.detail, type, base, warn);
+
+  // ---- Checks. A detail shape that no longer fits a changed skeleton is left out of the type (the draft keeps it, and
+  // Detail shape opens its stages as "needs check"), so the skeleton change never locks the type editor.
+  let v = validateType(type);
+  let detailLeftOut = false;
+  if (!v.ok && type.detail) {
+    const { detail: _, ...without } = type;
+    const w = validateType(without);
+    if (w.ok) {
+      delete type.detail;
+      v = w;
+      detailLeftOut = true;
+      warn('detail-skeleton-changed', 'check', 'The detail shape no longer fits the skeleton (sizes, sections, doors or cross-section) and is left out of the type until its stages are checked again in Detail shape; the detail work is kept.');
+    }
+  }
+  if (d.detail && !detailLeftOut && d.detail.skeletonKey !== skeletonKey(type)) {
+    warn('detail-skeleton-changed', 'check', 'The skeleton (sizes, sections, doors or cross-section) changed since the detail shape was traced; check every detail stage.');
+  }
   let ok = v.ok;
   if (!v.ok) {
     for (const issue of v.issues) warnings.push(validationIssue(issue.path, issue.message));
@@ -437,6 +458,25 @@ export function draftToType(d: TypeDraft): { type: VehicleType; warnings: Warnin
     }
   }
   return { type, warnings, ok };
+}
+
+/**
+ * Whether `draftToType` gives the same result for both drafts, judged by reference (reducers keep unchanged parts):
+ * every draft field but `detail` is the same, and of the detail only what derive reads is — the skeleton key and each
+ * stage's presence, `needsCheck` and last frozen value. Detail photos, traced curves, params and status never reach
+ * the type, so calibrating or tracing does not re-derive (and rebuild) the rig.
+ */
+export function sameForDerive(a: TypeDraft, b: TypeDraft): boolean {
+  if (a === b) return true;
+  const ra = a as unknown as Record<string, unknown>, rb = b as unknown as Record<string, unknown>;
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (k !== 'detail' && ra[k] !== rb[k]) return false;
+  const da = a.detail, db = b.detail;
+  if (!da || !db) return da === db;
+  if (da.skeletonKey !== db.skeletonKey) return false;
+  return STAGE_TEMPLATE.every((id) => {
+    const sa = da.stages[id], sb = db.stages[id];
+    return !sa || !sb ? sa === sb : sa.needsCheck === sb.needsCheck && sa.frozen === sb.frozen;
+  });
 }
 
 const GROUP_LABEL: Record<GroupKey, string> = {
@@ -473,3 +513,35 @@ function fit(cs: Vec2[], width: number, height: number): { cs: Vec2[]; rescaled:
   if (Math.abs(2 * maxZ - width) <= SCHEMA_EPS && Math.abs(maxY - height) <= SCHEMA_EPS) return { cs, rescaled: false };
   return { cs: normalise(cs, width, height), rescaled: true };
 }
+
+/**
+ * Puts the frozen stages into `type.detail`: the silhouette and the parts of every stage that has a frozen value,
+ * whatever its status (an unfrozen stage keeps its last frozen value). Parts keep the base's order (by id), the rest
+ * follow in stage order. Without stages, `base.detail` (already on `type`) passes through. Warns about stages that
+ * need a check, and pins the silhouette's end values to the current cross-section (`repinSilhouette`).
+ */
+function applyDetail(det: DetailDraft, type: VehicleType, base: VehicleType | undefined, warn: (code: Warning['code'], step: Warning['step'], message: string) => void): void {
+  const stages = STAGE_TEMPLATE.flatMap((id) => {
+    const st = det.stages[id];
+    return st ? [{ id, st }] : [];
+  });
+  if (stages.length > 0) {
+    const silhouette = stages.find((s) => s.st.frozen?.silhouette)?.st.frozen?.silhouette;
+    const parts: DetailPartDef[] = stages.flatMap((s) => s.st.frozen?.parts ?? []);
+    const baseOrder = (base?.detail?.parts ?? []).map((p) => p.id);
+    const rank = (p: DetailPartDef) => {
+      const k = baseOrder.indexOf(p.id);
+      return k < 0 ? baseOrder.length : k;
+    };
+    const ordered = parts.map((p, k) => ({ p, k })).sort((a, b) => rank(a.p) - rank(b.p) || a.k - b.k).map((x) => x.p);
+    if (silhouette || ordered.length) type.detail = structuredClone({ ...(silhouette ? { silhouette } : {}), parts: ordered });
+    else delete type.detail;
+    for (const { id, st } of stages) {
+      if (st.needsCheck && st.frozen) {
+        warn('detail-needs-check', 'check', `The detail stage '${id}' needs a check: an earlier stage or the skeleton changed after it was frozen.`);
+      }
+    }
+  }
+  if (type.detail?.silhouette) type.detail.silhouette = repinSilhouette(type.detail.silhouette, type.crossSection);
+}
+

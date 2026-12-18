@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { gvb15g } from '@vs/vehicle-type';
-import { draftToType, newDraft, endOverlayCamera, projectToPx, sideOverlayCamera, type ImageRef, type SideCalib } from '@vs/type-editor-core';
+import { draftToType, newDraft, endOverlayCamera, projectToPx, sideCamera, sideOverlayCamera, solvePinhole, type ImageRef, type SideCalib } from '@vs/type-editor-core';
+import { CALIB_POINTS, POSES } from '../../../packages/type-editor-core/test/helpers/cameras';
 import { projectSegments, rigEdges, viewSegments } from '../src/editor/overlayEdges';
 
 const IMG: ImageRef = { key: 's', width: 2576, height: 1449, name: 'side.png' };
@@ -47,9 +48,29 @@ describe('overlay edges', () => {
 
   it('projects with the camera into natural pixels', () => {
     const segs = new Float32Array([gvb15g.specs.length / 2, 0, 0, 0, H, 0]);
-    const px = projectSegments(segs, cam, IMG);
+    const px = projectSegments(segs, sideCamera(SIDE, gvb15g.specs.length, IMG, 'R'));
     expect(px).toHaveLength(2);
     expect(px[0][0]).toBeCloseTo(projectToPx(cam, IMG, [15, 0, 0])[0], 3);
     expect(px[1][1]).toBeCloseTo(projectToPx(cam, IMG, [0, H, 0])[1], 3);
+  });
+
+  it('a perspective view outlines the silhouette and lands it on the photo', () => {
+    const truth = POSES.threeQuarterFront();
+    const solved = solvePinhole(CALIB_POINTS.map((c) => ({ pointId: c.id, p: c.p, px: truth.project(c.p) })), truth.image);
+    if (!solved.ok) throw new Error(solved.error);
+    const segs = viewSegments(edges, solved.camera.three());
+    // silhouette-only edges (the ones after the creases): the nose crest ends at the extreme, the roof crest at z = 0.3
+    const sil = segs.subarray(edges.fixed.length);
+    const ends: [number, number, number][] = [];
+    for (let k = 0; k < sil.length; k += 3) ends.push([sil[k], sil[k + 1], sil[k + 2]]);
+    const near = (p: [number, number, number], q: [number, number, number]) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.02;
+    const corners = [ends.reduce((a, b) => (b[0] > a[0] ? b : a)), ends.find((p) => near(p, [12.8, 3.56, 0.3]))!];
+    expect(corners[0][0]).toBeCloseTo(15, 3);
+    expect(corners[1]).toBeDefined();
+    const px = projectSegments(new Float32Array(corners.flat()), solved.camera);
+    corners.forEach((c, k) => {
+      const want = truth.project(c);
+      expect(Math.hypot(px[k][0] - want[0], px[k][1] - want[1])).toBeLessThan(1);
+    });
   });
 });

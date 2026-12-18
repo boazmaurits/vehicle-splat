@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { DoorDef, PlaneDef, VehicleType } from '@vs/vehicle-type';
+import { TriangleGrid } from './triGrid';
+import { endRegionStart, regionEnds, type DoorDef, type PlaneDef, type VehicleType } from '@vs/vehicle-type';
 
 const LEAF_THICKNESS = 0.04;
 const LIGHT_OFFSET = 0.005;
@@ -34,25 +35,24 @@ function planeNormal(side: PlaneDef['side']): THREE.Vector3 {
 const PROBE_DISTANCE = 10;
 
 /**
- * Plane mesh facing outward along its side normal, projected onto the shell: the authored position only fixes the
- * in-plane coordinates; along the normal the plane is moved to the outermost shell hit of its centre and corners
- * (raycast from outside towards -n) and then pushed `offset` further out. If no ray hits the shell the authored
- * position is kept and `warn` is called with the plane's node name.
+ * Plane mesh facing outward along its side normal, projected onto the outer surface (the shell and any detail parts):
+ * the authored position only fixes the in-plane coordinates; along the normal the plane is moved to the outermost
+ * surface hit of its centre and corners (raycast from outside towards -n) and then pushed `offset` further out. If no
+ * ray hits a surface the authored position is kept and `warn` is called with the plane's node name.
  */
-function planeMesh(def: PlaneDef, name: string, material: THREE.Material, offset: number, shell: THREE.Mesh, warn: (msg: string) => void): THREE.Mesh {
+function planeMesh(def: PlaneDef, name: string, material: THREE.Material, offset: number, surfaces: TriangleGrid[], warn: (msg: string) => void): THREE.Mesh {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(def.size[0], def.size[1]), material);
   const n = planeNormal(def.side);
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
   const p = new THREE.Vector3(...def.position);
   const u = new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion);
   const v = new THREE.Vector3(0, 1, 0).applyQuaternion(mesh.quaternion);
-  const ray = new THREE.Raycaster();
   let outermost = -Infinity; // shell position along n, relative to the authored plane
   for (const [a, b] of [[0, 0], [-1, -1], [1, -1], [1, 1], [-1, 1]]) {
     const q = p.clone().addScaledVector(u, (a * def.size[0]) / 2).addScaledVector(v, (b * def.size[1]) / 2);
-    ray.set(q.addScaledVector(n, PROBE_DISTANCE), n.clone().negate());
-    const hit = ray.intersectObject(shell, false)[0];
-    if (hit) outermost = Math.max(outermost, PROBE_DISTANCE - hit.distance);
+    const origin = q.addScaledVector(n, PROBE_DISTANCE), dir = n.clone().negate();
+    const first = Math.min(...surfaces.map((g) => g.intersect(origin, dir)[0]?.distance ?? Infinity));
+    if (Number.isFinite(first)) outermost = Math.max(outermost, PROBE_DISTANCE - first);
   }
   if (!Number.isFinite(outermost)) warn(`${name}: kept authored position, no shell surface found`);
   mesh.position.copy(p).addScaledVector(n, (Number.isFinite(outermost) ? outermost : 0) + offset);
@@ -89,12 +89,15 @@ function buildInterior(type: VehicleType, i: number): THREE.Group {
   const group = new THREE.Group();
   group.name = `interior_${i}`;
 
-  // Keep walls out of a tapered nose so they never poke through the shell.
+  // Keep walls out of the end region (silhouette or tapered nose) so they never poke through the shell.
   const half = section.length / 2 - WALL_INSET;
-  const noseLen = section.nose ? section.nose.length : 0;
-  const atFront = i === 0;
   let x0 = -half, x1 = half;
-  if (section.nose) { if (atFront) x1 -= noseLen; else x0 += noseLen; }
+  for (const end of regionEnds(type, i)) {
+    const regionLen = endRegionStart(type, i, end);
+    if (regionLen === undefined) continue;
+    if (end === 'front') x1 -= regionLen;
+    else x0 += regionLen;
+  }
   const zWall = width / 2 - WALL_INSET - WALL_THICKNESS / 2;
 
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xd8d8d0, roughness: 0.9 });
@@ -195,10 +198,11 @@ function buildPantograph(type: VehicleType, x: number): THREE.Group {
 /** Adds doors, running gear, pantograph, lights, signs, fleet planes and interior to `body` (section-local coordinates). */
 export function addParts(type: VehicleType, i: number, body: THREE.Group, counters: PartCounters, warn: (msg: string) => void = () => {}): void {
   const section = type.sections[i];
-  // Raycast probe in body-local coordinates (identity transform), double-sided so either winding is hit.
+  // Raycast grids in body-local coordinates, double-sided so either winding is hit: the shell and the detail parts
+  // (part_*), so planes snap to the outermost of them.
   const shell = body.getObjectByName(`shell_${i}`) as THREE.Mesh;
-  const probe = new THREE.Mesh(shell.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
-  probe.updateMatrixWorld(true);
+  const surfaces = [shell, ...body.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name.startsWith('part_'))];
+  const probes = surfaces.map((m) => new TriangleGrid(m.geometry));
 
   body.add(buildInterior(type, i));
   for (const d of section.doors) body.add(buildDoor(type, d));
@@ -224,7 +228,7 @@ export function addParts(type: VehicleType, i: number, body: THREE.Group, counte
     const k = counters.light.get(l.name) ?? 0;
     counters.light.set(l.name, k + 1);
     const name = `light_${l.name}_${k}`;
-    const mesh = planeMesh(l, name, mat, LIGHT_OFFSET, probe, warn);
+    const mesh = planeMesh(l, name, mat, LIGHT_OFFSET, probes, warn);
     mesh.name = name;
     mesh.userData.light = l.name;
     body.add(mesh);
@@ -233,7 +237,7 @@ export function addParts(type: VehicleType, i: number, body: THREE.Group, counte
   const blackSign = () => new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   for (const s of section.signs) {
     const name = `sign_${s.id}`;
-    const mesh = planeMesh(s, name, blackSign(), SIGN_OFFSET, probe, warn);
+    const mesh = planeMesh(s, name, blackSign(), SIGN_OFFSET, probes, warn);
     mesh.name = name;
     mesh.userData.sign = { id: s.id, kind: 'destination' };
     body.add(mesh);
@@ -241,7 +245,7 @@ export function addParts(type: VehicleType, i: number, body: THREE.Group, counte
   for (const f of section.fleetNumbers) {
     const k = counters.fleet++;
     const name = `fleet_${k}`;
-    const mesh = planeMesh(f, name, blackSign(), SIGN_OFFSET, probe, warn);
+    const mesh = planeMesh(f, name, blackSign(), SIGN_OFFSET, probes, warn);
     mesh.name = name;
     mesh.userData.sign = { id: `fleet_${k}`, kind: 'fleet' };
     body.add(mesh);
